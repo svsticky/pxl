@@ -2,10 +2,9 @@ from __future__ import annotations
 
 import json
 import sys
-
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Any, Dict, List, Optional, Tuple
+from typing import Any
 
 PXL_DIR = Path.home() / Path(".config") / Path("pxl")
 PXL_CONFIG = PXL_DIR / Path("config.json")
@@ -23,7 +22,7 @@ class Config:
     deploy_path: str
     public_image_url: str
 
-    def to_json(self) -> Dict[str, str]:
+    def to_json(self) -> dict[str, str]:
         return {
             "s3_endpoint": self.s3_endpoint,
             "s3_region": self.s3_region,
@@ -37,7 +36,7 @@ class Config:
         }
 
     @classmethod
-    def from_json(cls, json: Dict[str, Any]) -> Config:
+    def from_json(cls, json: dict[str, Any]) -> Config:
         return cls(
             s3_endpoint=json["s3_endpoint"],
             s3_region=json["s3_region"],

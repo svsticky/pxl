@@ -1,37 +1,34 @@
-from __main__ import __file__ as entrypoint_file  # type: ignore
-import click
+import copy
 import datetime
-from dateutil import parser
 import functools
-import getpass
 import http.server
 import json
 import socketserver
 import subprocess
 import sys
-import copy
-
-from dataclasses import dataclass
 from pathlib import Path
-from typing import Callable, List, Optional, Any
 
-import pxl.config as config
-import pxl.generate as generate
-import pxl.state as state
-import pxl.upload as upload
+import click
+from dateutil import parser
 
-entrypoint = Path(entrypoint_file).parent.absolute()
-if entrypoint.match("/usr/*"):
+from pxl import config, generate, state, upload
+
+package_dir = Path(__file__).resolve().parent
+repo_root = package_dir.parent
+
+if (package_dir / "design").is_dir():
+    design_dir = package_dir / "design"
     build_path = Path.home() / ".local" / "share" / "pxl" / "build"
 else:
+    design_dir = repo_root / "design"
     build_path = Path("ignore/build")
 
 
-def validate(value: str) -> Optional[Any]:
+def validate(value: str) -> datetime.datetime:
     try:
         date: datetime.datetime = parser.parse(value)
-    except:
-        raise click.BadParameter("Wrong date input.", param=value)  # type: ignore
+    except (ValueError, OverflowError) as exc:
+        raise click.BadParameter("Wrong date input.") from exc
     return date
 
 
@@ -101,9 +98,9 @@ def edit_cmd(album_name: str, force: bool) -> None:
             pxl_state_json = upload.get_json(client, "state.json")
             pxl_state = state.Overview.from_json(pxl_state_json)
             assert pxl_state is not None, "Expected state to be valid"
-        except client.boto.exceptions.NoSuchKey as e:
+        except client.boto.exceptions.NoSuchKey:
             pxl_state = state.Overview.empty()
-        except Exception as e:
+        except Exception as e:  # noqa: BLE001
             print(e)
             sys.exit(1)
 
@@ -117,14 +114,14 @@ def edit_cmd(album_name: str, force: bool) -> None:
             album_name = click.prompt(
                 "What should the new album name be?", default=old_album.name_display
             )
-            album_date = click.prompt(  # type: ignore
+            album_date = click.prompt(
                 "What should the new album date be?",
                 default=str(old_album.created),
                 value_proc=validate,
             )
 
             alt_album = pxl_state.get_album_by_name(album_name)
-            if alt_album and not (album_name == old_album.name_display):
+            if alt_album and album_name != old_album.name_display:
                 click.confirm(
                     "An album with that name already exists. Merge albums?", abort=True
                 )
@@ -160,7 +157,11 @@ def upload_cmd(dir_name: str, force: bool) -> None:
         click.echo(f"{dir_path} is not a directory.", err=True)
         sys.exit(1)
 
-    if not list(dir_path.glob("*.jpg")) and not list(dir_path.glob("*.JPG")) and not list(dir_path.glob("*.jpeg")):
+    if (
+        not list(dir_path.glob("*.jpg"))
+        and not list(dir_path.glob("*.JPG"))
+        and not list(dir_path.glob("*.jpeg"))
+    ):
         click.echo(f"{dir_path} does not contain any .jp(e)g files.", err=True)
         sys.exit(1)
 
@@ -173,9 +174,9 @@ def upload_cmd(dir_name: str, force: bool) -> None:
             pxl_state_json = upload.get_json(client, "state.json")
             pxl_state = state.Overview.from_json(pxl_state_json)
             assert pxl_state is not None, "Expected state to be valid"
-        except client.boto.exceptions.NoSuchKey as e:
+        except client.boto.exceptions.NoSuchKey:
             pxl_state = state.Overview.empty()
-        except Exception as e:
+        except Exception as e:  # noqa: BLE001
             print(e)
             sys.exit(1)
 
@@ -186,7 +187,7 @@ def upload_cmd(dir_name: str, force: bool) -> None:
         if album:
             click.confirm("Album already exists. Add to existing album?", abort=True)
         else:
-            date = click.prompt(  # type: ignore
+            date = click.prompt(
                 "What date was the album created?",
                 default=datetime.datetime.now(),
                 value_proc=validate,
@@ -224,7 +225,6 @@ def build_cmd(force: bool) -> None:
     output_dir.mkdir(parents=True, exist_ok=True)
 
     click.echo(f"Building site to {output_dir}...", err=True)
-    design_dir = Path(entrypoint) / "design"
 
     cfg = config.load()
     with upload.client(cfg, break_lock=force) as client:
@@ -232,12 +232,12 @@ def build_cmd(force: bool) -> None:
             pxl_state_json = upload.get_json(client, "state.json")
             overview = state.Overview.from_json(pxl_state_json)
             assert overview is not None, "Expected state to be valid"
-        except client.boto.exceptions.NoSuchKey as e:
+        except client.boto.exceptions.NoSuchKey:
             click.echo(
                 "Remote state not found. Please upload before continuing.", err=True
             )
             sys.exit(1)
-        except Exception as e:
+        except Exception as e:  # noqa: BLE001
             click.echo(e, err=True)
             sys.exit(1)
 
@@ -279,7 +279,7 @@ def preview_cmd(port: int, bind: str) -> None:
     handler_class = functools.partial(
         http.server.SimpleHTTPRequestHandler, directory=str(output_dir)
     )
-    with socketserver.TCPServer(server_address, handler_class) as httpd:  # type: ignore
+    with socketserver.TCPServer(server_address, handler_class) as httpd:
         click.echo(f"Serving {output_dir} at port {port}", err=True)
         httpd.serve_forever()
 
@@ -302,6 +302,7 @@ def deploy_cmd() -> None:
         build_deploy_rsync(output_dir, cfg, dry_run=True),
         capture_output=True,
         text=True,
+        check=False,
     )
 
     # Inspect dry run output to check whether there are any files to delete
@@ -322,12 +323,12 @@ def deploy_cmd() -> None:
             click.echo("Aborting.")
             return
 
-    dry_run_result = subprocess.run(build_deploy_rsync(output_dir, cfg, dry_run=False))
+    subprocess.run(build_deploy_rsync(output_dir, cfg, dry_run=False), check=False)
 
 
 def build_deploy_rsync(
     output_dir: Path, cfg: config.Config, dry_run: bool = False
-) -> List[str]:
+) -> list[str]:
     """
     Helper to build the rsync command for deploying.
 
@@ -339,6 +340,7 @@ def build_deploy_rsync(
     result = [
         "rsync",
         "--recursive",
+        "--checksum",
         "--compress",
         "--partial",
         "--delete",
@@ -366,14 +368,13 @@ def delete_cmd(album_name: str, force: bool) -> None:
     cfg = config.load()
 
     with upload.client(cfg, break_lock=force) as client:
-
         try:
             pxl_state_json = upload.get_json(client, "state.json")
             pxl_state = state.Overview.from_json(pxl_state_json)
             assert pxl_state is not None, "Expected state to be valid"
-        except client.boto.exceptions.NoSuchKey as e:
+        except client.boto.exceptions.NoSuchKey:
             pxl_state = state.Overview.empty()
-        except Exception as e:
+        except Exception as e:  # noqa: BLE001
             print(e)
             sys.exit(1)
 

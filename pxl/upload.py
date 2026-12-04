@@ -1,21 +1,20 @@
 from __future__ import annotations
 
-import boto3  # type: ignore
 import datetime
 import getpass
 import json
 import socket
 import sys
 import uuid
-
+from collections.abc import Iterator
 from contextlib import contextmanager
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Any, Dict, Iterator, Union, Optional
+from typing import Any
 
-import pxl.config as config
-import pxl.compress as compress
-import pxl.state as state
+import boto3  # type: ignore
+
+from pxl import compress, config, state
 
 
 @dataclass
@@ -31,14 +30,14 @@ class Lock:
     start_time: datetime.datetime
 
     @classmethod
-    def from_json(cls, json: Dict[str, Any]) -> Lock:
+    def from_json(cls, json: dict[str, Any]) -> Lock:
         return cls(
             user=json["user"],
             hostname=json["hostname"],
             start_time=datetime.datetime.fromisoformat(json["start_time"]),
         )
 
-    def to_json(self) -> Dict[str, str]:
+    def to_json(self) -> dict[str, str]:
         return {
             "user": self.user,
             "hostname": self.hostname,
@@ -107,9 +106,9 @@ def public_image_with_size(client: Client, local_filename: Path) -> state.Image:
     extension = get_normalized_extension(local_filename)
 
     local_scaled_files = compress.compress_image(local_filename)
-    for size, local_filename in local_scaled_files.items():
+    for size, scaled_filename in local_scaled_files.items():
         object_name = f"{file_uuid}{size.path_suffix}{extension}"
-        public_image(client, local_filename, object_name)
+        public_image(client, scaled_filename, object_name)
 
     return state.Image(
         remote_uuid=file_uuid, available_sizes=list(local_scaled_files.keys())

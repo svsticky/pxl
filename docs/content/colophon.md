@@ -7,17 +7,18 @@ tooling and libraries the project uses.
 ## Python libraries
 
  - [boto3](https://github.com/boto/boto3) -- AWS SDK.
- - [click](http://click.palletsprojects.com/en/7.x/) -- CLI creation kit.
- - [jinja2](http://jinja.pocoo.org/) -- Templating language.
+ - [click](https://click.palletsprojects.com/) -- CLI creation kit.
+ - [jinja2](https://jinja.palletsprojects.com/) -- Templating language.
  - [Pillow](https://pillow.readthedocs.io/en/stable/) -- Image handling.
+ - [python-dateutil](https://dateutil.readthedocs.io/) -- Date parsing utilities.
 
 ## Development tools
 
- - [black](https://github.com/ambv/black) -- Code autoformatter
  - [click-man](https://github.com/click-contrib/click-man) -- Generate manpages
    from Click CLI apps.
- - [mypy-mypyc](http://mypy-lang.org/) -- The fantastic typechecker for Python.
- - [pipenv](https://github.com/pypa/pipenv) -- Create virtualenvs with ease.
+ - [mypy](https://mypy-lang.org/) -- The fantastic typechecker for Python.
+ - [ruff](https://docs.astral.sh/ruff/) -- Fast Python linter and code formatter.
+ - [uv](https://docs.astral.sh/uv/) -- Fast Python package and project manager.
 
 ## Documentation
 

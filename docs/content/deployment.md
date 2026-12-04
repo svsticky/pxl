@@ -47,7 +47,7 @@ If you hadn't configured deploy credentials before, please look at the
 If you're confident these commands work, you can run:
 
 ```
-$ pipenv run pxl deploy
+$ uv run pxl deploy
 ```
 
 And your site will be uploaded.

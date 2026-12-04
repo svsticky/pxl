@@ -1,9 +1,9 @@
-import jinja2
 import shutil
-
 from pathlib import Path
 
-import pxl.state as state
+import jinja2
+
+from pxl import state
 
 
 def build(
@@ -28,15 +28,17 @@ def build(
 
     img_baseurl = public_image_url or bucket_puburl
 
-    with (output_dir / "index.html").open("w+") as f:
-        index_template.stream(overview=overview, img_baseurl=img_baseurl).dump(f)
+    index_template.stream(overview=overview, img_baseurl=img_baseurl).dump(
+        str(output_dir / "index.html")
+    )
 
     for album in overview.albums:
         album_dir = output_dir / album.name_nav
         album_dir.mkdir()
 
-        with (album_dir / "index.html").open("w+") as f:
-            album_template.stream(album=album, img_baseurl=img_baseurl).dump(f)
+        album_template.stream(album=album, img_baseurl=img_baseurl).dump(
+            str(album_dir / "index.html")
+        )
 
         for i, image in enumerate(album.images):
             image_dir = album_dir / str(image.remote_uuid)
@@ -44,18 +46,17 @@ def build(
 
             title = f"{album.name_display} - {i} / {len(album.images) - 1}"
 
-            with (image_dir / "index.html").open("w+") as f:
-                img_prev = album.images[i - 1] if i - 1 >= 0 else None
-                img_next = album.images[i + 1] if i + 1 < len(album.images) else None
+            img_prev = album.images[i - 1] if i - 1 >= 0 else None
+            img_next = album.images[i + 1] if i + 1 < len(album.images) else None
 
-                photo_template.stream(
-                    img=image,
-                    img_prev=img_prev,
-                    img_next=img_next,
-                    img_baseurl=img_baseurl,
-                    album_name=album.name_nav,
-                    title=title,
-                ).dump(f)
+            photo_template.stream(
+                img=image,
+                img_prev=img_prev,
+                img_next=img_next,
+                img_baseurl=img_baseurl,
+                album_name=album.name_nav,
+                title=title,
+            ).dump(str(image_dir / "index.html"))
 
 
 def load_template(template_file: Path) -> jinja2.Template:
@@ -65,7 +66,7 @@ def load_template(template_file: Path) -> jinja2.Template:
     we roll it ourselves."""
 
     with template_file.open() as f:
-        return jinja2.Template(f.read())
+        return jinja2.Environment().from_string(f.read())
 
 
 def clear_directory(dir_path: Path) -> None:

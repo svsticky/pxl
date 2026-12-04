@@ -3,10 +3,9 @@ from __future__ import annotations
 import datetime
 import locale
 import uuid
-
 from dataclasses import dataclass
 from enum import Enum, auto
-from typing import Any, Dict, List, Optional, Tuple, TypeVar
+from typing import Any
 
 
 class Size(Enum):
@@ -40,13 +39,13 @@ class Image:
     # The UUID derives the remote filename for the original, detail
     # and thumbnail versions of the image.
     remote_uuid: uuid.UUID
-    available_sizes: List[Size]
+    available_sizes: list[Size]
 
     @classmethod
-    def from_json(cls, json: Dict[str, Any]) -> Optional[Image]:
+    def from_json(cls, json: dict[str, Any]) -> Image | None:
         try:
             available_sizes = json.get("available_sizes", ["original"])
-            sizes_parsed = list(map(lambda x: Size[x], available_sizes))
+            sizes_parsed = [Size[x] for x in available_sizes]
 
             return cls(
                 remote_uuid=uuid.UUID(json["remote_uuid"]), available_sizes=sizes_parsed
@@ -54,10 +53,10 @@ class Image:
         except KeyError:
             return None
 
-    def to_json(self) -> Dict[str, Any]:
+    def to_json(self) -> dict[str, Any]:
         return {
             "remote_uuid": self.remote_uuid.hex,
-            "available_sizes": list(map(lambda x: x.name, self.available_sizes)),
+            "available_sizes": [x.name for x in self.available_sizes],
         }
 
     def get_name(self, size_name: str) -> str:
@@ -80,7 +79,7 @@ class Image:
 @dataclass
 class Album:
     created: datetime.datetime
-    images: List[Image]
+    images: list[Image]
     name_display: str
     name_nav: str
 
@@ -103,7 +102,7 @@ class Album:
         return res
 
     @classmethod
-    def from_json(cls, json: Any) -> Optional[Album]:
+    def from_json(cls, json: Any) -> Album | None:
         assert isinstance(json, dict)
         try:
             name_display = json["name_display"]
@@ -118,9 +117,9 @@ class Album:
         except KeyError:
             return None
 
-    def to_json(self) -> Dict[str, Any]:
+    def to_json(self) -> dict[str, Any]:
         return {
-            "images": list(map(lambda image: image.to_json(), self.images)),
+            "images": [image.to_json() for image in self.images],
             "name_nav": self.name_nav,
             "name_display": self.name_display,
             "created": self.created.isoformat(timespec="seconds"),
@@ -137,10 +136,10 @@ class Album:
 
 @dataclass
 class Overview:
-    albums: List[Album]
+    albums: list[Album]
 
     @classmethod
-    def from_json(cls, json: Any) -> Optional[Overview]:
+    def from_json(cls, json: Any) -> Overview | None:
         assert isinstance(json, dict)
         try:
             albums = filter_optionals(
@@ -150,8 +149,8 @@ class Overview:
         except KeyError:
             return None
 
-    def to_json(self) -> Dict[str, Any]:
-        return {"albums": list(map(lambda album: album.to_json(), self.albums))}
+    def to_json(self) -> dict[str, Any]:
+        return {"albums": [album.to_json() for album in self.albums]}
 
     def add_or_replace_album(self, new_album: Album) -> Overview:
         albums = [
@@ -161,7 +160,7 @@ class Overview:
         ]
         return Overview(albums=albums + [new_album])
 
-    def get_album_by_name(self, album_name: str) -> Optional[Album]:
+    def get_album_by_name(self, album_name: str) -> Album | None:
         for album in self.albums:
             if album.name_display == album_name:
                 return album
@@ -188,8 +187,5 @@ class Overview:
         return cls(albums=[])
 
 
-T = TypeVar("T")
-
-
-def filter_optionals(elems: List[Optional[T]]) -> List[T]:
+def filter_optionals[T](elems: list[T | None]) -> list[T]:
     return [elem for elem in elems if elem is not None]

@@ -54,7 +54,7 @@ you answer the questions like below (just hitting the enter key uses the
 default), you'll get the same config file as we showed you before.
 
 ```
-$ pipenv run pxl init
+$ uv run pxl init
 We need some information. Please answer the prompts.
 Defaults are between [brackets].
 
