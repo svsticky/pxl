@@ -1,93 +1,202 @@
+from __future__ import annotations
+
+import datetime
+import hashlib
 import tempfile
-import pathlib
+from collections import Counter
+from pathlib import Path
+from typing import Any
 
-from typing import Any, Dict
-
-from PIL import Image  # type: ignore
+import pillow_heif
+from PIL import ExifTags, Image, ImageOps
 
 from pxl import state
 
+pillow_heif.register_heif_opener()
 
-def compress_image(local_filename: pathlib.Path) -> Dict[state.Size, pathlib.Path]:
+SUPPORTED_EXTENSIONS: frozenset[str] = frozenset(
+    {
+        ".jpg",
+        ".jpeg",
+        ".png",
+        ".heic",
+        ".heif",
+        ".webp",
+        ".tiff",
+        ".tif",
+        ".bmp",
+    }
+)
+
+_EXIF_DATE_ORIGINAL = 36867
+_EXIF_DATE_DIGITIZED = 36868
+_EXIF_DATE_TIME = 306
+_MIN_VALID_YEAR = 1990
+
+_FORMAT_LABELS: dict[str, str] = {
+    ".jpg": "JPG",
+    ".jpeg": "JPG",
+    ".png": "PNG",
+    ".heic": "HEIC",
+    ".heif": "HEIF",
+    ".webp": "WebP",
+    ".tiff": "TIFF",
+    ".tif": "TIFF",
+    ".bmp": "BMP",
+}
+
+
+def find_images(dir_path: Path) -> list[Path]:
+    """Return sorted top-level supported image files in `dir_path`."""
+    return [
+        entry
+        for entry in sorted(dir_path.iterdir())
+        if entry.is_file() and entry.suffix.lower() in SUPPORTED_EXTENSIONS
+    ]
+
+
+def summarize_formats(paths: list[Path]) -> dict[str, int]:
+    """Count images grouped by human-friendly format label."""
+    counts: Counter[str] = Counter()
+    for path in paths:
+        label = _FORMAT_LABELS.get(path.suffix.lower(), path.suffix.lstrip(".").upper())
+        counts[label] += 1
+    return dict(counts.most_common())
+
+
+def compute_file_hash(path: Path) -> str:
+    """Compute SHA-256 hex digest of a local file."""
+    hasher = hashlib.sha256()
+    with path.open("rb") as f:
+        while chunk := f.read(65536):
+            hasher.update(chunk)
+    return hasher.hexdigest()
+
+
+def _parse_exif_datetime(raw: Any) -> datetime.datetime | None:
+    if not isinstance(raw, str):
+        return None
+    raw = raw.strip().rstrip("\x00")
+    for fmt in ("%Y:%m:%d %H:%M:%S", "%Y-%m-%d %H:%M:%S", "%Y:%m:%d"):
+        try:
+            parsed = datetime.datetime.strptime(raw, fmt)
+            if parsed.year >= _MIN_VALID_YEAR:
+                return parsed
+        except ValueError:
+            continue
+    return None
+
+
+def extract_image_date(path: Path) -> datetime.datetime | None:
+    """Extract EXIF capture date from a single image file, if present."""
+    try:
+        with Image.open(path) as img:
+            exif = img.getexif()
+            if not exif:
+                return None
+
+            exif_ifd = exif.get_ifd(ExifTags.IFD.Exif)
+            for raw in (
+                exif_ifd.get(_EXIF_DATE_ORIGINAL),
+                exif_ifd.get(_EXIF_DATE_DIGITIZED),
+                exif.get(_EXIF_DATE_ORIGINAL),
+                exif.get(_EXIF_DATE_TIME),
+            ):
+                parsed = _parse_exif_datetime(raw)
+                if parsed is not None:
+                    return parsed
+    except Exception:  # noqa: BLE001
+        return None
+    return None
+
+
+def extract_capture_date(paths: list[Path]) -> datetime.datetime | None:
+    """Return the median EXIF capture date across `paths`, or None if unavailable."""
+    dates: list[datetime.datetime] = []
+    for path in paths:
+        dt = extract_image_date(path)
+        if dt is not None:
+            dates.append(dt)
+
+    if not dates:
+        return None
+
+    dates.sort()
+    return dates[len(dates) // 2]
+
+
+def _to_rgb(image: Image.Image) -> Image.Image:
+    """Convert any Pillow image mode to RGB, compositing alpha onto white."""
+    has_alpha = image.mode in ("RGBA", "LA") or (
+        image.mode == "P" and "transparency" in image.info
+    )
+    if has_alpha:
+        rgba = image.convert("RGBA")
+        background = Image.new("RGB", rgba.size, (255, 255, 255))
+        background.paste(rgba, mask=rgba.getchannel("A"))
+        return background
+    if image.mode != "RGB":
+        return image.convert("RGB")
+    return image
+
+
+def _save_jpeg(
+    image: Image.Image,
+    output_path: Path,
+    *,
+    quality: int,
+    icc_profile: bytes | None,
+) -> None:
+    save_kwargs: dict[str, Any] = {
+        "format": "JPEG",
+        "quality": quality,
+        "optimize": True,
+        "progressive": True,
+    }
+    if icc_profile:
+        save_kwargs["icc_profile"] = icc_profile
+    image.save(output_path, **save_kwargs)
+
+
+def compress_image(
+    local_filename: Path, dest_dir: Path | None = None
+) -> dict[state.Size, Path]:
     """
-    Compresses the image to different sizes.
-    Returns a Dict of `state.Size`s to `Path`s in a temporary directory.
+    Convert an image (JPEG, PNG, HEIC/HEIF, WebP, TIFF, BMP) to EXIF-stripped,
+    correctly oriented JPEG variants in `dest_dir`.
+    Returns a mapping from `state.Size` to output `Path`s.
     """
     sizes_to_generate = [state.Size.thumbnail_w_400, state.Size.display_w_1600]
-    image_paths: Dict[state.Size, pathlib.Path] = {}
-    tempdir = pathlib.Path(tempfile.gettempdir())
+    image_paths: dict[state.Size, Path] = {}
+    out_dir = dest_dir if dest_dir is not None else Path(tempfile.gettempdir())
+    out_dir.mkdir(parents=True, exist_ok=True)
 
-    with Image.open(local_filename, "r") as image:
-        image = orient_exif(image)
+    with Image.open(local_filename) as raw_image:
+        icc_profile = raw_image.info.get("icc_profile")
+        if not isinstance(icc_profile, bytes):
+            icc_profile = None
 
-        original_tmp_path = tempdir / local_filename.name
-        image = image.convert("RGB")
-        image.save(original_tmp_path)
-        image_paths[state.Size.original] = original_tmp_path
+        oriented = ImageOps.exif_transpose(raw_image)
+        rgb_image = _to_rgb(oriented)
 
-        # Get the original dimensions
-        real_w, real_h = image.size
+        original_path = out_dir / f"{local_filename.stem}_o.jpg"
+        _save_jpeg(rgb_image, original_path, quality=92, icc_profile=icc_profile)
+        image_paths[state.Size.original] = original_path
+
+        real_w, real_h = rgb_image.size
         for size_to_generate in sizes_to_generate:
-            # Prevent upscaling
             w = size_to_generate.max_width
             if w >= real_w:
-                image_paths[size_to_generate] = original_tmp_path
+                # Avoid upscaling or uploading duplicate copies of original
+                continue
 
-            # Copy original image
-            scaled = image.copy()
-            # Calculate scaling by preserving aspect ratio
-            size = w, real_h * (w / real_w)
-            # Scale the image
-            scaled.thumbnail(size, Image.ANTIALIAS)
-            # Save the image with a width specification
-            scaled_path = pathlib.Path(tempfile.gettempdir()).joinpath(
-                f"{local_filename.stem}-w{size[0]}.jpeg"
+            scaled = rgb_image.copy()
+            target_h = max(1, int(real_h * (w / real_w)))
+            scaled.thumbnail((w, target_h), Image.Resampling.LANCZOS)
+            scaled_path = (
+                out_dir / f"{local_filename.stem}{size_to_generate.path_suffix}.jpg"
             )
-            scaled.save(scaled_path, image.format)
-
-            # Add the path to the output list
+            _save_jpeg(scaled, scaled_path, quality=85, icc_profile=icc_profile)
             image_paths[size_to_generate] = scaled_path
 
     return image_paths
-
-
-def orient_exif(image: Any) -> Any:
-    """
-    Rotate the image according to EXIF metadata.
-    """
-    exif_data = image._getexif()
-    if not (exif_data):
-        return image
-
-    # EXIF metadata is a binary format. The magic number below stands for
-    # the part of the metadata which all compliant software uses as the
-    # orientation tag. The parsing logic above only yields a dict from
-    # magic numbers to binary data. We need to use this number to get the
-    # orientation number, which is another magic number.
-    orientation_tag = 274
-    orientation = exif_data.get(orientation_tag)
-
-    if orientation is None:
-        return image
-
-    # We have some orientation. So we need to flip and mirror the image in
-    # some weird ways. See http://sylvana.net/jpegcrop/exif_orientation.html
-    if orientation == 1:
-        return image
-    if orientation == 2:
-        return image.transpose(Image.FLIP_LEFT_RIGHT)
-    elif orientation == 3:
-        return image.rotate(180)
-    elif orientation == 4:
-        return image.rotate(180).transpose(Image.FLIP_LEFT_RIGHT)
-    elif orientation == 5:
-        return image.rotate(-90, expand=True).transpose(Image.FLIP_LEFT_RIGHT)
-    elif orientation == 6:
-        return image.rotate(-90, expand=True)
-    elif orientation == 7:
-        return image.rotate(90, expand=True).transpose(Image.FLIP_LEFT_RIGHT)
-    elif orientation == 8:
-        return image.rotate(90, expand=True)
-
-    # In the unlikely case rotation exif tag is 0 or higher then 9
-    return image

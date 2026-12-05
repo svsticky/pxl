@@ -2,52 +2,119 @@
 <html lang="en">
 <head>
   <meta charset="UTF-8">
-  <title>404 &middot; not found</title>
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>404 &middot; Not Found</title>
   <style>
-  /* Selected colors from theme.css */
-  :root {
-    --grey-darkest: #161C1F;
-    --white-main: #D5E7EF;
-    --white-darkest: #9DADB5;
-    --prim-main: #45C4FB;
-  }
-  html {
-    margin: 0;
-    padding: 300px 100px 0;
-    background: var(--grey-darkest);
-    color: var(--white-main);
-    text-align: center;
-    font-family:
-      -apple-system,
-      BlinkMacSystemFont,
-      "Segoe UI",
-      Roboto,
-      Helvetica,
-      Arial,
-      sans-serif;
-  }
-  h1 {
-    font-size: 6em;
-  }
-  h2 {
-    color: var(--white-darkest);
-  }
-  a {
-    color: var(--prim-main);
-    text-decoration: none;
-  }
-  a:hover {
-    text-decoration: underline;
-  }
-  h3 {
-    margin-top: 200px;
-  }
+    :root {
+      color-scheme: dark;
+      --bg-canvas: #0e1012;
+      --bg-surface: #16181c;
+      --border-subtle: rgba(255, 255, 255, 0.1);
+      --text-primary: #f1f3f5;
+      --text-muted: #8b949e;
+      --accent: #45c4fb;
+      --accent-hover: #7ad6fd;
+    }
+
+    *,
+    *::before,
+    *::after {
+      box-sizing: border-box;
+    }
+
+    body {
+      margin: 0;
+      min-height: 100vh;
+      min-height: 100dvh;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      justify-content: center;
+      padding: 2rem 1.5rem;
+      background: var(--bg-canvas);
+      color: var(--text-primary);
+      text-align: center;
+      font-family:
+        -apple-system,
+        BlinkMacSystemFont,
+        "Segoe UI",
+        Roboto,
+        Helvetica,
+        Arial,
+        sans-serif;
+      -webkit-font-smoothing: antialiased;
+    }
+
+    main {
+      max-width: 28rem;
+    }
+
+    .code {
+      margin: 0;
+      font-size: clamp(4rem, 15vw, 6.5rem);
+      font-weight: 700;
+      line-height: 1;
+      letter-spacing: -0.04em;
+      color: var(--text-primary);
+    }
+
+    .message {
+      margin: 1rem 0 2rem;
+      font-size: 1.05rem;
+      line-height: 1.5;
+      color: var(--text-muted);
+    }
+
+    .home-btn {
+      display: inline-flex;
+      align-items: center;
+      gap: 0.45rem;
+      padding: 0.65rem 1.25rem;
+      border-radius: 8px;
+      background: var(--bg-surface);
+      border: 1px solid var(--border-subtle);
+      color: var(--accent);
+      text-decoration: none;
+      font-size: 0.95rem;
+      font-weight: 500;
+      transition: border-color 0.18s ease, color 0.18s ease, background-color 0.18s ease;
+    }
+
+    .home-btn:hover {
+      border-color: var(--accent);
+      color: var(--accent-hover);
+      background: rgba(69, 196, 251, 0.08);
+    }
+
+    .home-btn:focus-visible {
+      outline: 2px solid var(--accent);
+      outline-offset: 2px;
+    }
+
+    footer {
+      margin-top: 3.5rem;
+      font-size: 0.85rem;
+      color: var(--text-muted);
+    }
+
+    footer a {
+      color: var(--text-muted);
+      text-decoration: none;
+    }
+
+    footer a:hover {
+      color: var(--accent);
+    }
   </style>
 </head>
 <body>
-  <h1>404</h1>
-  <h2>We couldn't find this page, album, photo or droid.</h2>
-  <h2><a href="/">Go home &raquo;</a></h2>
-  <h3>Powered by <a href="https://github.com/svsticky/pxl">pxl</a></h3>
+  <main>
+    <h1 class="code">404</h1>
+    <p class="message">We couldn't find this page, album, photo, or droid.</p>
+    <a class="home-btn" href="/">&larr; Back to gallery</a>
+  </main>
+  <footer>
+    Powered by <a href="https://github.com/svsticky/pxl">pxl</a>
+  </footer>
 </body>
 </html>

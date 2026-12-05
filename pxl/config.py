@@ -1,11 +1,11 @@
 from __future__ import annotations
 
 import json
+import os
 import sys
-
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Any, Dict, List, Optional, Tuple
+from typing import Any
 
 PXL_DIR = Path.home() / Path(".config") / Path("pxl")
 PXL_CONFIG = PXL_DIR / Path("config.json")
@@ -22,8 +22,9 @@ class Config:
     deploy_user: str
     deploy_path: str
     public_image_url: str
+    site_title: str = "Photos"
 
-    def to_json(self) -> Dict[str, str]:
+    def to_json(self) -> dict[str, str]:
         return {
             "s3_endpoint": self.s3_endpoint,
             "s3_region": self.s3_region,
@@ -34,51 +35,67 @@ class Config:
             "deploy_user": self.deploy_user,
             "deploy_path": self.deploy_path,
             "public_image_url": self.public_image_url,
+            "site_title": self.site_title,
         }
 
     @classmethod
-    def from_json(cls, json: Dict[str, Any]) -> Config:
+    def from_json(cls, data: dict[str, Any]) -> Config:
         return cls(
-            s3_endpoint=json["s3_endpoint"],
-            s3_region=json["s3_region"],
-            s3_bucket=json["s3_bucket"],
-            s3_key_id=json["s3_key_id"],
-            s3_key_secret=json["s3_key_secret"],
-            deploy_host=json["deploy_host"],
-            deploy_user=json["deploy_user"],
-            deploy_path=json["deploy_path"],
-            public_image_url=json.get("public_image_url", ""),
+            s3_endpoint=data["s3_endpoint"],
+            s3_region=data["s3_region"],
+            s3_bucket=data["s3_bucket"],
+            s3_key_id=data["s3_key_id"],
+            s3_key_secret=data["s3_key_secret"],
+            deploy_host=data["deploy_host"],
+            deploy_user=data["deploy_user"],
+            deploy_path=data["deploy_path"],
+            public_image_url=data.get("public_image_url", ""),
+            site_title=data.get("site_title", "Photos"),
         )
+
+
+def load_optional() -> Config | None:
+    if not is_initialized():
+        return None
+    try:
+        with PXL_CONFIG.open() as f:
+            config_json = json.load(f)
+        return Config.from_json(config_json)
+    except (OSError, json.JSONDecodeError, KeyError, TypeError):
+        return None
 
 
 def load() -> Config:
     if not is_initialized():
-        print("Please run `pxl init` before running other commands")
+        print("Please run `pxl init` before running other commands", file=sys.stderr)
         sys.exit(1)
 
-    with PXL_CONFIG.open() as f:
-        config_json = json.load(f)
-
-    config = Config.from_json(config_json)
-    if config is None:
-        print("Corrupted pxl config. Please fix or clean.")
+    cfg = load_optional()
+    if cfg is None:
+        print(
+            "Corrupted pxl config. Please run `pxl init --force` or `pxl clean`.",
+            file=sys.stderr,
+        )
         sys.exit(1)
 
-    return config
+    return cfg
 
 
 def save(cfg: Config) -> None:
     PXL_DIR.mkdir(parents=True, exist_ok=True)
-    with PXL_CONFIG.open("w") as f:
-        json.dump(cfg.to_json(), f)
+    fd = os.open(PXL_CONFIG, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+    with os.fdopen(fd, "w") as f:
+        json.dump(cfg.to_json(), f, indent=2)
+        f.write("\n")
+    os.chmod(PXL_CONFIG, 0o600)
 
 
-def clean(clean_config: bool = False) -> None:
+def clean() -> bool:
     try:
         PXL_CONFIG.unlink()
-        print("Config cleaned.")
+        return True
     except FileNotFoundError:
-        print("No config file found to remove. Already gone?")
+        return False
 
 
 def is_initialized() -> bool:

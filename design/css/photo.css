@@ -1,213 +1,210 @@
-/* We support two layouts for the photo detail page, depending
- * on aspect ratio of the device which views the photo.
- *
- * For landscape devices, we position the previous and next image
- * buttons on the left and right of the screen. On portrait devices,
- * we position these buttons below the image.
- *
- * CSS grid makes this almost impossibly easy.
- */
 body {
-  display: grid;
   height: 100vh;
-  margin: 0;
-  padding: 0;
+  height: 100dvh;
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+  background: var(--bg-canvas);
+  padding-bottom: env(safe-area-inset-bottom, 0px);
 }
 
-@media screen and (orientation: landscape) {
-  body {
-    grid:
-      [row1-start] "prev photo photo next" 1fr [row1-end]
-      [row2-start] "prev actions-l actions-r next" 50px [row2-end]
-      / 10% auto auto 10%;
-  }
+/* Top bar */
+
+.viewer-bar {
+  flex: 0 0 52px;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto minmax(0, 1fr);
+  align-items: center;
+  gap: 0.5rem;
+  padding: 0 0.75rem;
+  background: var(--bg-surface);
+  border-bottom: 1px solid var(--border-subtle);
 }
 
-@media screen and (orientation: portrait) {
-  body {
-    grid:
-      [row1-start] "photo photo" auto [row1-end]
-      [row2-start] "actions-l actions-r" 50px [row2-end]
-      [row3-start] "prev next" 150px [row3-end]
-      / 50% 50%;
-  }
+.bar-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.4rem;
+  padding: 0.4rem 0.65rem;
+  border-radius: var(--radius-md);
+  color: var(--text-secondary);
+  text-decoration: none;
+  font-size: 0.9rem;
+  font-weight: 500;
+  max-width: 100%;
+  min-width: 0;
+  transition: color var(--transition-fast), background-color var(--transition-fast);
 }
 
-/* Photo positioning and sizing */
+.bar-btn:hover {
+  color: var(--accent);
+  background: rgba(255, 255, 255, 0.05);
+}
+
+.back-to-album {
+  justify-self: start;
+}
+
+.download {
+  justify-self: end;
+}
+
+.bar-icon {
+  width: 19px;
+  height: 19px;
+  flex-shrink: 0;
+}
+
+.bar-label {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.photo-counter {
+  font-size: 0.85rem;
+  font-weight: 500;
+  color: var(--text-muted);
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+  padding: 0 0.25rem;
+}
+
+/* Pure-CSS progress bar */
+
+.progress-track {
+  flex: 0 0 2px;
+  width: 100%;
+  background: var(--bg-elevated);
+}
+
+.progress-fill {
+  height: 100%;
+  background: var(--accent);
+}
+
+/* Main photo stage & navigation */
+
+.viewer-stage {
+  flex: 1 1 auto;
+  min-height: 0;
+  min-width: 0;
+  display: grid;
+  grid-template-columns: clamp(52px, 6vw, 84px) minmax(0, 1fr) clamp(52px, 6vw, 84px);
+  grid-template-rows: minmax(0, 1fr);
+}
 
 .photo {
-  grid-area: photo;
+  grid-column: 2;
+  grid-row: 1;
+  min-height: 0;
+  min-width: 0;
+  margin: 0;
+  padding: 16px;
   display: flex;
   align-items: center;
   justify-content: center;
+  overflow: hidden;
 }
 
-/* Limit the height so there is always room for the actions bar.
- * We don't really have something for large portrait photos yet,
- * we might need that later if there are pages where we loose
- * the buttons in the portrait layout.
- */
 .photo > img {
-  max-width: calc(100% - 32px);
-  max-height: calc(100vh - 50px - 32px);
-  padding: 16px;
-  border-radius: 25px;
+  display: block;
+  max-width: 100%;
+  max-height: 100%;
+  width: auto;
+  height: auto;
+  object-fit: contain;
+  border-radius: var(--radius-sm);
+  box-shadow: 0 12px 40px rgba(0, 0, 0, 0.45);
 }
-
-@media screen and (orientation: portrait) {
-  .photo > img {
-    max-height: calc(100vh - 232px);
-  }
-}
-
-/* When photo's don't really fit the screen, we don't want to upscale.
- * We also don't want a jarrying white background.
- */
-.photo {
-  background: var(--grey-darkest);
-}
-
-/* Actions */
-
-.photo-actions {
-  grid-area: actions;
-  display: flex;
-  align-items: center;
-  padding: 0 20px;
-  border-top: 1px solid var(--grey-main);
-  border-bottom: 1px solid var(--grey-main);
-}
-
-.photo-actions.left {
-  grid-area: actions-l;
-}
-.photo-actions.right {
-  grid-area: actions-r;
-  flex-direction: row-reverse;
-}
-
-.photo-actions a {
-  text-decoration: none;
-  padding: 0 10px;
-  display: flex;
-  align-items: center;
-}
-
-.photo-actions svg {
-  -webkit-transition: fill 0.2s;
-  fill: var(--white-darkest);
-}
-
-.photo-actions a .icon {
-  display: inline-block;
-  width: 32px;
-}
-
-.photo-actions a .text {
-  padding-left: 5px;
-  display: inline-block;
-  color: var(--white-darkest);
-  -webkit-transition: color 0.2s;
-}
-
-.photo-actions .back-to-album:hover svg {
-  fill: var(--prim-main);
-}
-
-.photo-actions .back-to-album:hover .text {
-  color: var(--prim-main);
-}
-
-.photo-actions .download:hover svg {
-  fill: var(--prim-main);
-}
-
-.photo-actions .download:hover .text {
-  color: var(--prim-main);
-}
-
-.photo-actions .report:hover svg {
-  fill: var(--sec-main);
-}
-.photo-actions .report:hover .text {
-  color: var(--sec-main);
-}
-
-.photo-actions {
-  background: var(--grey-darkest);
-}
-
-/* Navigation positioning and sizing */
 
 .nav {
-  font-size: 4rem;
-}
-
-/* The link needs to be as big as the div. And both horizontally
- * and vertically centered on initial page load. The before hack
- * is from https://stackoverflow.com/a/33221185 and allows the
- * vertical centering without constant line-height on the `a`.
- */
-.nav a:before {
-  content: "";
-  display: inline-block;
-  height: 100%;
-  vertical-align: middle;
-}
-
-.nav a {
-  display: inline-block;
-  height: 100%;
-  width: 100%;
-  text-align: center;
-}
-
-.nav.left {
-  grid-area: prev;
-}
-.nav.right {
-  grid-area: next;
-}
-
-/* On the portrait layout, we need a way to differentiate between
- * the two navigation buttons, otherwise it is a big black blob
- * and people are unsure where to click.
- */
-@media screen and (orientation: portrait) {
-  .nav.left {
-    border-right: 1px solid var(--grey-lightest);
-  }
-
-  .nav.right {
-    border-left: 1px solid var(--grey-lightest);
-  }
-}
-
-/* Navigation colors and interactivity */
-
-.nav {
-  background-color: var(--grey-darkest);
-  -webkit-transition: background-color 0.2s;
-}
-
-.nav a {
-  color: var(--grey-lightest);
+  grid-row: 1;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  color: var(--text-secondary);
   text-decoration: none;
-  -webkit-transition: color 0.2s;
+  background: transparent;
+  transition: color var(--transition-fast), background-color var(--transition-fast);
+  user-select: none;
+  -webkit-tap-highlight-color: transparent;
 }
 
-.nav:hover {
-  background-color: var(--grey-dark);
+.nav-prev {
+  grid-column: 1;
 }
 
-.nav:hover a {
-  color: var(--prim-main);
+.nav-next {
+  grid-column: 3;
+}
+
+.nav-icon {
+  width: 30px;
+  height: 30px;
+}
+
+a.nav:hover {
+  color: var(--accent);
+  background: rgba(255, 255, 255, 0.04);
+}
+
+a.nav:focus-visible {
+  outline-offset: -3px;
 }
 
 .nav.disabled {
-  background-color: var(--grey-darkest);
+  color: var(--text-muted);
+  opacity: 0.2;
+  pointer-events: none;
 }
 
-.nav.disabled a {
-  color: var(--grey-darkest);
+/* Mobile portrait layout */
+
+@media screen and (max-width: 480px) {
+  .viewer-bar {
+    flex: 0 0 48px;
+    padding: 0 0.4rem;
+  }
+
+  .download .bar-label {
+    display: none;
+  }
+
+  .bar-btn {
+    padding: 0.45rem;
+  }
+}
+
+@media screen and (orientation: portrait) and (max-width: 768px) {
+  .viewer-stage {
+    grid-template-columns: 1fr 1fr;
+    grid-template-rows: minmax(0, 1fr) 56px;
+  }
+
+  .photo {
+    grid-column: 1 / -1;
+    grid-row: 1;
+    padding: 10px;
+  }
+
+  .nav {
+    grid-row: 2;
+    background: var(--bg-surface);
+    border-top: 1px solid var(--border-subtle);
+  }
+
+  .nav-prev {
+    grid-column: 1;
+    border-right: 1px solid var(--border-subtle);
+  }
+
+  .nav-next {
+    grid-column: 2;
+  }
+
+  .nav-icon {
+    width: 26px;
+    height: 26px;
+  }
 }

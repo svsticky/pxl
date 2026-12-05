@@ -1,8 +1,27 @@
-.TH "PXL DEPLOY" "1" "23-Mar-2019" "None" "pxl deploy Manual"
+.TH "PXL DEPLOY" "1" "2026-12-05" "None" "pxl deploy Manual"
 .SH NAME
-pxl\-deploy \- Deploy the static output.
+pxl\-deploy \- Deploy the static output via rsync.
 .SH SYNOPSIS
 .B pxl deploy
 [OPTIONS]
 .SH DESCRIPTION
-Deploy the static output.
+Deploy the static output via rsync.
+.SH OPTIONS
+.TP
+\fB\-\-checksum\fP
+Use rsync --checksum instead of fast --times comparison
+.TP
+\fB\-\-times\fP / \-\-no\-times
+Preserve file modification times (disable if remote files are owned by another user)  [default: times]
+.TP
+\fB\-\-build\fP
+Run `pxl build` before deploying
+.TP
+\fB\-\-dry\-run\fP
+Preview files that would be uploaded or deleted without changing remote
+.TP
+\fB\-y,\fP \-\-yes
+Skip delete confirmation prompt
+.TP
+\fB\-v,\fP \-\-verbose
+Show detailed rsync/debug logs

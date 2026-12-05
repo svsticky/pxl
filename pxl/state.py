@@ -1,12 +1,36 @@
 from __future__ import annotations
 
 import datetime
-import locale
+import re
+import unicodedata
 import uuid
-
 from dataclasses import dataclass
 from enum import Enum, auto
-from typing import Any, Dict, List, Optional, Tuple, TypeVar
+from typing import Any
+
+_MONTHS = (
+    "Jan",
+    "Feb",
+    "Mar",
+    "Apr",
+    "May",
+    "Jun",
+    "Jul",
+    "Aug",
+    "Sep",
+    "Oct",
+    "Nov",
+    "Dec",
+)
+
+
+def slugify(name: str) -> str:
+    """Convert an album display name into a URL- and filesystem-safe slug."""
+    normalized = (
+        unicodedata.normalize("NFKD", name).encode("ascii", "ignore").decode("ascii")
+    )
+    slug = re.sub(r"[^a-z0-9]+", "-", normalized.lower()).strip("-")
+    return slug or "album"
 
 
 class Size(Enum):
@@ -40,70 +64,68 @@ class Image:
     # The UUID derives the remote filename for the original, detail
     # and thumbnail versions of the image.
     remote_uuid: uuid.UUID
-    available_sizes: List[Size]
+    available_sizes: list[Size]
+    source_hash: str | None = None
 
     @classmethod
-    def from_json(cls, json: Dict[str, Any]) -> Optional[Image]:
+    def from_json(cls, json: dict[str, Any]) -> Image | None:
         try:
             available_sizes = json.get("available_sizes", ["original"])
-            sizes_parsed = list(map(lambda x: Size[x], available_sizes))
+            sizes_parsed = [Size[x] for x in available_sizes]
+            source_hash = json.get("source_hash")
 
             return cls(
-                remote_uuid=uuid.UUID(json["remote_uuid"]), available_sizes=sizes_parsed
+                remote_uuid=uuid.UUID(json["remote_uuid"]),
+                available_sizes=sizes_parsed,
+                source_hash=source_hash if isinstance(source_hash, str) else None,
             )
         except KeyError:
             return None
 
-    def to_json(self) -> Dict[str, Any]:
-        return {
+    def to_json(self) -> dict[str, Any]:
+        data: dict[str, Any] = {
             "remote_uuid": self.remote_uuid.hex,
-            "available_sizes": list(map(lambda x: x.name, self.available_sizes)),
+            "available_sizes": [x.name for x in self.available_sizes],
         }
+        if self.source_hash is not None:
+            data["source_hash"] = self.source_hash
+        return data
 
     def get_name(self, size_name: str) -> str:
         try:
             size = Size[size_name]
             if size in self.available_sizes:
                 return f"{self.remote_uuid}{size.path_suffix}"
-            else:
-                print(
-                    f"WARN: {size_name} is not available for {self.remote_uuid}, defaulting to {Size.original}"
-                )
-                return f"{self.remote_uuid}{Size.original.path_suffix}"
+            return f"{self.remote_uuid}{Size.original.path_suffix}"
         except KeyError:
-            print(
-                f"WARN: {size_name} is not a valid Size, defaulting to {Size.original}"
-            )
-            return Size.original.path_suffix
+            return f"{self.remote_uuid}{Size.original.path_suffix}"
 
 
 @dataclass
 class Album:
     created: datetime.datetime
-    images: List[Image]
+    images: list[Image]
     name_display: str
     name_nav: str
 
     @property
     def created_human(self) -> str:
-        # We need to set the locale, because of course Python uses
-        # this kind of braindamage instead of accepting a parameter
-        # to the format function... Not thread safe of course because
-        # of the locale API. Fun read here: https://github.com/
-        # mpv-player/mpv/commit/1e70e82baa9193f6f027338b0fab0f5078971fbe
-        default_locale = locale.getlocale(locale.LC_TIME)
-        locale.setlocale(locale.LC_TIME, "en_US.UTF-8")
+        month = _MONTHS[self.created.month - 1]
+        return f"{month} {self.created.day:02d}, {self.created.year}"
 
-        format_str = "%b %d, %Y"  # Ex: Jan 25, 2018
-        res = self.created.strftime(format_str)
+    @property
+    def academic_year_start(self) -> int:
+        """Return the starting calendar year of the Aug 1 – Jul 31 academic year."""
+        return self.created.year if self.created.month >= 8 else self.created.year - 1
 
-        # Set back the default locale.
-        locale.setlocale(locale.LC_TIME, default_locale)
-
-        return res
+    @property
+    def academic_year_label(self) -> str:
+        """Format the academic year label, e.g. '2025–2026'."""
+        start = self.academic_year_start
+        return f"{start}\u2013{start + 1}"
 
     @classmethod
-    def from_json(cls, json: Any) -> Optional[Album]:
+    def from_json(cls, json: Any) -> Album | None:
         assert isinstance(json, dict)
         try:
             name_display = json["name_display"]
@@ -118,9 +140,9 @@ class Album:
         except KeyError:
             return None
 
-    def to_json(self) -> Dict[str, Any]:
+    def to_json(self) -> dict[str, Any]:
         return {
-            "images": list(map(lambda image: image.to_json(), self.images)),
+            "images": [image.to_json() for image in self.images],
             "name_nav": self.name_nav,
             "name_display": self.name_display,
             "created": self.created.isoformat(timespec="seconds"),
@@ -134,13 +156,24 @@ class Album:
             name_nav=self.name_nav,
         )
 
+    def add_images(self, new_images: list[Image]) -> Album:
+        return Album(
+            images=self.images + new_images,
+            name_display=self.name_display,
+            created=self.created,
+            name_nav=self.name_nav,
+        )
+
+    def has_source_hash(self, source_hash: str) -> bool:
+        return any(image.source_hash == source_hash for image in self.images)
+
 
 @dataclass
 class Overview:
-    albums: List[Album]
+    albums: list[Album]
 
     @classmethod
-    def from_json(cls, json: Any) -> Optional[Overview]:
+    def from_json(cls, json: Any) -> Overview | None:
         assert isinstance(json, dict)
         try:
             albums = filter_optionals(
@@ -150,8 +183,21 @@ class Overview:
         except KeyError:
             return None
 
-    def to_json(self) -> Dict[str, Any]:
-        return {"albums": list(map(lambda album: album.to_json(), self.albums))}
+    def to_json(self) -> dict[str, Any]:
+        return {"albums": [album.to_json() for album in self.albums]}
+
+    def sorted_albums(self) -> list[Album]:
+        return sorted(self.albums, key=lambda album: album.created, reverse=True)
+
+    def albums_by_academic_year(self) -> list[tuple[str, list[Album]]]:
+        """Group albums by academic year (Aug 1 – Jul 31), newest year and album first."""
+        grouped: dict[int, list[Album]] = {}
+        for album in self.sorted_albums():
+            grouped.setdefault(album.academic_year_start, []).append(album)
+        return [
+            (f"{year}\u2013{year + 1}", grouped[year])
+            for year in sorted(grouped, reverse=True)
+        ]
 
     def add_or_replace_album(self, new_album: Album) -> Overview:
         albums = [
@@ -161,12 +207,45 @@ class Overview:
         ]
         return Overview(albums=albums + [new_album])
 
-    def get_album_by_name(self, album_name: str) -> Optional[Album]:
+    def get_album_by_name(self, album_name: str) -> Album | None:
         for album in self.albums:
             if album.name_display == album_name:
                 return album
 
         return None
+
+    def find_album(self, query: str) -> Album | None:
+        """Find an album by exact display name, slug, or case-insensitive display name."""
+        exact = self.get_album_by_name(query)
+        if exact is not None:
+            return exact
+
+        for album in self.albums:
+            if album.name_nav == query:
+                return album
+
+        query_lower = query.lower()
+        for album in self.albums:
+            if album.name_display.lower() == query_lower:
+                return album
+
+        return None
+
+    def unique_slug(self, name_display: str, exclude: Album | None = None) -> str:
+        """Return a unique URL-safe slug for `name_display`."""
+        base = slugify(name_display)
+        used_slugs = {
+            album.name_nav
+            for album in self.albums
+            if exclude is None or album.name_display != exclude.name_display
+        }
+        if base not in used_slugs:
+            return base
+
+        counter = 2
+        while f"{base}-{counter}" in used_slugs:
+            counter += 1
+        return f"{base}-{counter}"
 
     def edit_album(self, old_album: Album, new_album: Album) -> Overview:
         albums = [
@@ -188,8 +267,5 @@ class Overview:
         return cls(albums=[])
 
 
-T = TypeVar("T")
-
-
-def filter_optionals(elems: List[Optional[T]]) -> List[T]:
+def filter_optionals[T](elems: list[T | None]) -> list[T]:
     return [elem for elem in elems if elem is not None]

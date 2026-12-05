@@ -40,7 +40,7 @@ In order to get started with `pxl`, you need:
  - An S3-compatible bucket to hold your photo library.
  - A webserver to host your HTML. You might be able to re-use your bucket for
    this if your cloud provider supports it.
- - A copy of the Python 3.7 programming language and some development tools.
+ - [`uv`](https://docs.astral.sh/uv/) to manage Python and run `pxl`.
 
 If this sounds within the realm of possibilities, read on for more precise
 installation instructions.

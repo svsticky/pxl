@@ -23,10 +23,12 @@ a top level object from which `pxl` understands the following config keys:
  - `"deploy_user"`
  - `"deploy_path"`
  - `"public_image_url"`
+ - `"site_title"` (optional, defaults to `"Photos"`)
 
-You can write this file yourself, or you can use the setup wizard below. In
-case `pxl` ever gets new settings, it is probably good to know that this file
-exists.
+You can write this file yourself, or you can use the setup wizard below. When
+saved by `pxl init`, the config file permissions are automatically restricted
+to `0600`. In case `pxl` ever gets new settings, it is probably good to know
+that this file exists.
 
 This is an example config file:
 
@@ -40,7 +42,8 @@ This is an example config file:
   "deploy_host": "svsticky.nl",
   "deploy_user": "pxl",
   "deploy_path": "pxl-demo.svsticky.nl",
-  "public_image_url": "https://pxl-demo.ams3.cdn.digitaloceanspaces.com"
+  "public_image_url": "https://pxl-demo.ams3.cdn.digitaloceanspaces.com",
+  "site_title": "Sticky Photos"
 }
 ```
 
@@ -54,7 +57,7 @@ you answer the questions like below (just hitting the enter key uses the
 default), you'll get the same config file as we showed you before.
 
 ```
-$ pipenv run pxl init
+$ uv run pxl init
 We need some information. Please answer the prompts.
 Defaults are between [brackets].
 
