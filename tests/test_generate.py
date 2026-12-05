@@ -130,16 +130,53 @@ def test_templates_render_title_1_indexed_photo_and_empty_album(tmp_path: Path) 
 
     index_html = (out_dir / "index.html").read_text()
     assert "<title>Sticky Photos</title>" in index_html
+    assert '<h1 class="site-title">Sticky Photos</h1>' in index_html
+    assert "2025\u20132026" in index_html
     assert "Aug 20, 2025" in index_html
     assert "2 photos" in index_html
     assert "album-cover-empty" in index_html
+    assert (out_dir / "js" / "index.js").is_file()
+
+    album_html = (out_dir / "summer-gala" / "index.html").read_text()
+    assert 'id="p-11111111-1111-1111-1111-111111111111"' in album_html
+    assert 'href="/summer-gala/11111111-1111-1111-1111-111111111111/"' in album_html
+    assert 'alt="Summer Gala — photo 1 of 2"' in album_html
+
+    empty_album_html = (out_dir / "empty-album" / "index.html").read_text()
+    assert "This album has no photos yet." in empty_album_html
 
     photo1_html = (
         out_dir / "summer-gala" / "11111111-1111-1111-1111-111111111111" / "index.html"
     ).read_text()
     assert "<title>Summer Gala - 1 / 2</title>" in photo1_html
+    assert 'href="/summer-gala/#p-11111111-1111-1111-1111-111111111111"' in photo1_html
+    assert 'href="/summer-gala/22222222-2222-2222-2222-222222222222/"' in photo1_html
+    assert (
+        '<link rel="prefetch" href="/summer-gala/22222222-2222-2222-2222-222222222222/">'
+        in photo1_html
+    )
+    assert "1 / 2" in photo1_html
+    assert 'alt="Summer Gala — photo 1 of 2"' in photo1_html
+    assert "download" in photo1_html
+    assert 'property="og:' not in photo1_html
 
     photo2_html = (
         out_dir / "summer-gala" / "22222222-2222-2222-2222-222222222222" / "index.html"
     ).read_text()
     assert "<title>Summer Gala - 2 / 2</title>" in photo2_html
+    assert "2 / 2" in photo2_html
+    assert 'aria-disabled="true"' in photo2_html
+
+
+def test_empty_gallery_renders_empty_state(tmp_path: Path) -> None:
+    out_dir = tmp_path / "build"
+    generate.build(
+        overview=state.Overview.empty(),
+        output_dir=out_dir,
+        template_dir=DESIGN_DIR,
+        bucket_puburl="https://example.com",
+        public_image_url="",
+        site_title="Empty Gallery",
+    )
+    index_html = (out_dir / "index.html").read_text()
+    assert "No albums yet." in index_html

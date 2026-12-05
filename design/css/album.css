@@ -1,117 +1,162 @@
-body {
-  background: var(--grey-main);
+.album-header {
+  position: sticky;
+  top: 0;
+  z-index: 20;
+  background: rgba(14, 16, 18, 0.88);
+  backdrop-filter: blur(12px);
+  -webkit-backdrop-filter: blur(12px);
+  border-bottom: 1px solid var(--border-subtle);
 }
 
-nav {
-  background: var(--grey-darkest);
-  color: var(--white-darkest);
-  padding: 1em;
-  display: flex;
+.album-header-inner {
+  max-width: 1680px;
+  margin: 0 auto;
+  padding: 0.75rem 1.25rem;
+  display: grid;
+  grid-template-columns: 1fr auto 1fr;
   align-items: center;
+  gap: 0.75rem;
 }
 
-nav .icon {
-  display: inline-block;
-  width: 32px;
-  height: 32px;
-  fill: var(--white-darkest);
-  -webkit-transition: fill 0.2s;
+.back-link {
+  justify-self: start;
+  display: inline-flex;
+  align-items: center;
+  gap: 0.35rem;
+  padding: 0.4rem 0.65rem 0.4rem 0.4rem;
+  margin-left: -0.4rem;
+  border-radius: var(--radius-md);
+  color: var(--text-secondary);
+  text-decoration: none;
+  font-size: 0.9rem;
+  font-weight: 500;
+  max-width: 100%;
+  min-width: 0;
+  transition: color var(--transition-fast), background-color var(--transition-fast);
 }
 
-nav .home-link:hover .icon {
-  fill: var(--prim-main);
+.back-link:hover {
+  color: var(--accent);
+  background: rgba(255, 255, 255, 0.05);
 }
 
-nav .album-name {
-  flex: 1;
-  color: var(--white-main);
+.back-icon {
+  width: 20px;
+  height: 20px;
+  flex-shrink: 0;
+}
+
+.back-label {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.album-heading {
   text-align: center;
-  margin-right: -70px;
+  min-width: 0;
 }
 
-nav .album-name-meta {
+.album-name-title {
+  margin: 0;
+  font-size: clamp(1rem, 2vw, 1.2rem);
+  font-weight: 600;
+  line-height: 1.25;
+  letter-spacing: -0.01em;
+  color: var(--text-primary);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.album-name-meta {
+  margin: 0.15rem 0 0;
   font-size: 0.8rem;
-  color: var(--white-darkest);
-  margin-top: 0.2em;
+  color: var(--text-muted);
 }
 
 .album {
   content-visibility: auto;
-  padding: 1em;
   display: grid;
-  grid-template-columns: repeat(2, minmax(200px, 1fr));
-  grid-auto-rows: auto;
-  grid-gap: 1em;
-  grid-auto-flow: dense;
-  min-width: 400px;
+  grid-template-columns: repeat(auto-fill, minmax(140px, 1fr));
+  gap: 0.5rem;
+  max-width: 1680px;
+  margin: 0 auto;
+  padding: 0.75rem;
+}
+
+@media (min-width: 640px) {
+  .album {
+    grid-template-columns: repeat(auto-fill, minmax(210px, 1fr));
+    gap: 0.875rem;
+    padding: 1.25rem;
+  }
+}
+
+@media (min-width: 1200px) {
+  .album {
+    grid-template-columns: repeat(auto-fill, minmax(260px, 1fr));
+    gap: 1rem;
+    padding: 1.5rem;
+  }
+}
+
+.photo {
+  scroll-margin-top: 5.5rem;
+}
+
+.photo a {
+  display: block;
+  aspect-ratio: 4 / 3;
+  border-radius: var(--radius-sm);
+  overflow: hidden;
+  background: var(--bg-surface);
+  border: 1px solid var(--border-subtle);
+  transition: border-color var(--transition-fast);
+}
+
+.photo a:hover {
+  border-color: var(--border-hover);
+}
+
+.photo:target a {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
 }
 
 .photo img {
   width: 100%;
-  height: calc(50vw - 3em);
+  height: 100%;
   object-fit: cover;
-  -webkit-transition: transform 0.2s;
-}
-
-@media screen and (min-width: 400px) {
-  .album {
-    grid-template-columns: repeat(2, minmax(200px, 1fr));
-  }
-  .photo img{
-    height: calc(50vw - 3em);
-  }
-}
-
-@media screen and (min-width: 800px) {
-  .album {
-    grid-template-columns: repeat(3, minmax(200px, 1fr));
-  }
-  .photo img{
-    height: calc(33.33vw - 4em);
-  }
-
-}
-
-@media screen and (min-width: 1200px) {
-  .album {
-    grid-template-columns: repeat(5, minmax(200px, 1fr));
-    max-width: 1920px;
-    margin: 0 auto;
-  }
-  .photo img{
-    height: calc(20vw - 6em);
-  }
-}
-
-
-.photo {
-  /* Not honoured by Chrome while animating the scale transform */
-  border-radius: 5px;
-  overflow: hidden;
-}
-
-/* This is required to fix an annoying glitch with the transform
- * on hover. Without the line-height property, the anchor tag has
- * some height of it's own. This leads to an annoying shift of the
- * photo: it doesn't seem to zoom while being completely static.
- */
-.photo a {
   display: block;
-  line-height: 0;
+  transition: transform 0.25s cubic-bezier(0.2, 0.8, 0.2, 1);
 }
 
-
-
-.photo:hover img {
-  transform: scale(1.1);
+.photo a:hover img {
+  transform: scale(1.04);
 }
 
-.credits a {
-  color: var(--white-darkest);
-  text-decoration: none;
-  -webkit-transition: color 0.2s;
-}
+@media (max-width: 600px) {
+  .album-header-inner {
+    padding: 0.65rem 0.85rem;
+    grid-template-columns: auto minmax(0, 1fr);
+    gap: 0.5rem;
+  }
 
-.credits a:hover {
-  color: var(--prim-main);
+  .header-spacer {
+    display: none;
+  }
+
+  .album-heading {
+    text-align: left;
+  }
+
+  .back-label {
+    display: none;
+  }
+
+  .back-link {
+    padding: 0.45rem;
+    margin-left: -0.25rem;
+  }
 }

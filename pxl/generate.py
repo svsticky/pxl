@@ -130,10 +130,15 @@ def build(
 
     img_baseurl = public_image_url or bucket_puburl
 
+    album_groups = overview.albums_by_academic_year()
+    total_photos = sum(len(album.images) for album in overview.albums)
+
     _emit(
         output_dir / "index.html",
         index_template.render(
             overview=overview,
+            album_groups=album_groups,
+            total_photos=total_photos,
             img_baseurl=img_baseurl,
             site_title=site_title,
         ),
@@ -143,7 +148,11 @@ def build(
         album_dir = output_dir / album.name_nav
         _emit(
             album_dir / "index.html",
-            album_template.render(album=album, img_baseurl=img_baseurl),
+            album_template.render(
+                album=album,
+                img_baseurl=img_baseurl,
+                site_title=site_title,
+            ),
         )
 
         total_images = len(album.images)
@@ -161,7 +170,11 @@ def build(
                     img_prev=img_prev,
                     img_next=img_next,
                     img_baseurl=img_baseurl,
+                    album=album,
                     album_name=album.name_nav,
+                    photo_index=i + 1,
+                    total_images=total_images,
+                    site_title=site_title,
                     title=title,
                 ),
             )

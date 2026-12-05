@@ -6,33 +6,49 @@
   <link rel="stylesheet" type="text/css" href="/css/normalize.css">
   <link rel="stylesheet" type="text/css" href="/css/theme.css">
   <link rel="stylesheet" type="text/css" href="/css/album.css">
-  <title>{{ album.name_display }}</title>
+  <title>{{ album.name_display }} &middot; {{ site_title }}</title>
 </head>
-<body>
-  <nav>
-    <a class="home-link" href="/">
-      <div class="icon">
-        <svg viewBox="0 0 512 512">
-          <path d="M208 448V320h96v128h97.6V256H464L256 64 48 256h62.4v192z"/>
+<body id="top">
+  <header class="album-header">
+    <div class="album-header-inner">
+      <a class="back-link" href="/" aria-label="Back to {{ site_title }}">
+        <svg class="back-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+          <polyline points="15 18 9 12 15 6"/>
         </svg>
-      </div>
-    </a>
-    <div class="album-name">
-      <div class="album-name-title">{{ album.name_display }}</div>
-      <div class="album-name-meta">{{ album.created_human }} &middot; {{ album.images|length }} photo{{ "" if album.images|length == 1 else "s" }}</div>
-    </div>
-    <div class="credits">
-      <a href="https://github.com/svsticky/pxl">Built with pxl</a>
-    </div>
-  </nav>
-  <div class="album">
-    {% for image in album.images %}
-    <div class="photo">
-      <a href="/{{ album.name_nav }}/{{ image.remote_uuid }}">
-        <img loading="lazy" decoding="async" src="{{ img_baseurl }}/{{ image.get_name("thumbnail_w_400") }}.jpg">
+        <span class="back-label">{{ site_title }}</span>
       </a>
+      <div class="album-heading">
+        <h1 class="album-name-title">{{ album.name_display }}</h1>
+        <p class="album-name-meta">{{ album.created_human }} &middot; {{ album.images|length }} photo{{ "" if album.images|length == 1 else "s" }}</p>
+      </div>
+      <div class="header-spacer" aria-hidden="true"></div>
     </div>
-    {% endfor %}
-  </div>
+  </header>
+
+  <main>
+    {% if album.images %}
+    <div class="album">
+      {% for image in album.images %}
+      <div class="photo" id="p-{{ image.remote_uuid }}">
+        <a href="/{{ album.name_nav }}/{{ image.remote_uuid }}/">
+          <img loading="lazy" decoding="async"
+               src="{{ img_baseurl }}/{{ image.get_name('thumbnail_w_400') }}.jpg"
+               alt="{{ album.name_display }} — photo {{ loop.index }} of {{ album.images|length }}">
+        </a>
+      </div>
+      {% endfor %}
+    </div>
+    {% else %}
+    <p class="empty-state">This album has no photos yet.</p>
+    {% endif %}
+  </main>
+
+  <footer class="site-footer">
+    {% if album.images %}
+    <a href="#top">Back to top</a>
+    <span class="footer-sep" aria-hidden="true">&middot;</span>
+    {% endif %}
+    <a href="https://github.com/svsticky/pxl">Built with pxl</a>
+  </footer>
 </body>
 </html>

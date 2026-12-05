@@ -91,3 +91,38 @@ def test_find_album_matches_display_slug_and_case_insensitive() -> None:
     assert overview.find_album("board-weekend-2025") == album
     assert overview.find_album("board weekend 2025") == album
     assert overview.find_album("does-not-exist") is None
+
+
+def test_academic_year_boundaries_and_grouping() -> None:
+    jul_31 = state.Album(
+        created=datetime.datetime(2025, 7, 31, 23, 59),
+        images=[],
+        name_display="End of Year BBQ",
+        name_nav="end-of-year-bbq",
+    )
+    aug_1 = state.Album(
+        created=datetime.datetime(2025, 8, 1, 0, 0),
+        images=[],
+        name_display="Intro Camp",
+        name_nav="intro-camp",
+    )
+    feb_14 = state.Album(
+        created=datetime.datetime(2026, 2, 14, 18, 0),
+        images=[],
+        name_display="Winter Gala",
+        name_nav="winter-gala",
+    )
+
+    assert jul_31.academic_year_start == 2024
+    assert jul_31.academic_year_label == "2024\u20132025"
+    assert aug_1.academic_year_start == 2025
+    assert aug_1.academic_year_label == "2025\u20132026"
+    assert feb_14.academic_year_start == 2025
+    assert feb_14.academic_year_label == "2025\u20132026"
+
+    overview = state.Overview(albums=[jul_31, aug_1, feb_14])
+    groups = overview.albums_by_academic_year()
+    assert [label for label, _ in groups] == ["2025\u20132026", "2024\u20132025"]
+    assert [a.name_display for a in groups[0][1]] == ["Winter Gala", "Intro Camp"]
+    assert [a.name_display for a in groups[1][1]] == ["End of Year BBQ"]
+    assert state.Overview.empty().albums_by_academic_year() == []
