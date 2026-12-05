@@ -29,6 +29,12 @@ nav .album-name {
   margin-right: -70px;
 }
 
+nav .album-name-meta {
+  font-size: 0.8rem;
+  color: var(--white-darkest);
+  margin-top: 0.2em;
+}
+
 .album {
   content-visibility: auto;
   padding: 1em;

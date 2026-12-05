@@ -1,14 +1,21 @@
-.TH "PXL DELETE" "1" "2026-12-04" "None" "pxl delete Manual"
+.TH "PXL DELETE" "1" "2026-12-05" "None" "pxl delete Manual"
 .SH NAME
-pxl\-delete \- Delete an album and its pictures.
+pxl\-delete \- Delete an album and all of its pictures...
 .SH SYNOPSIS
 .B pxl delete
-[OPTIONS] ALBUM_NAME
+[OPTIONS] [ALBUM_NAME]
 .SH DESCRIPTION
-.PP
-    Delete an album and its pictures.
-    
+Delete an album and all of its pictures from S3.
 .SH OPTIONS
 .TP
+\fB\-y,\fP \-\-yes
+Skip confirmation prompt
+.TP
+\fB\-\-deploy\fP
+Automatically build and deploy after deleting
+.TP
 \fB\-\-force\fP
-Force break lock
+Force break remote lock
+.TP
+\fB\-v,\fP \-\-verbose
+Enable verbose logging

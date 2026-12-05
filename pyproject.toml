@@ -13,7 +13,9 @@ dependencies = [
     "click",
     "jinja2",
     "Pillow>=9.1",
+    "pillow-heif",
     "python-dateutil",
+    "rich",
 ]
 
 [project.scripts]
@@ -25,6 +27,7 @@ dev = [
     "mkdocs",
     "mkdocs-exclude",
     "mypy",
+    "pytest",
     "ruff",
     "types-python-dateutil",
 ]
@@ -34,3 +37,7 @@ packages = ["pxl"]
 
 [tool.hatch.build.targets.wheel.force-include]
 "design" = "pxl/design"
+
+[[tool.mypy.overrides]]
+module = ["boto3.*", "botocore.*", "pillow_heif.*"]
+ignore_missing_imports = true

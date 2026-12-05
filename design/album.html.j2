@@ -17,7 +17,10 @@
         </svg>
       </div>
     </a>
-    <div class="album-name">{{ album.name_display }}</div>
+    <div class="album-name">
+      <div class="album-name-title">{{ album.name_display }}</div>
+      <div class="album-name-meta">{{ album.created_human }} &middot; {{ album.images|length }} photo{{ "" if album.images|length == 1 else "s" }}</div>
+    </div>
     <div class="credits">
       <a href="https://github.com/svsticky/pxl">Built with pxl</a>
     </div>

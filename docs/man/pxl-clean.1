@@ -1,8 +1,15 @@
-.TH "PXL CLEAN" "1" "2026-12-04" "None" "pxl clean Manual"
+.TH "PXL CLEAN" "1" "2026-12-05" "None" "pxl clean Manual"
 .SH NAME
-pxl\-clean \- Clean pxl files from system
+pxl\-clean \- Clean pxl configuration (and optionally...
 .SH SYNOPSIS
 .B pxl clean
 [OPTIONS]
 .SH DESCRIPTION
-Clean pxl files from system
+Clean pxl configuration (and optionally build cache) from system.
+.SH OPTIONS
+.TP
+\fB\-\-build\fP
+Also remove local build dir
+.TP
+\fB\-y,\fP \-\-yes
+Skip confirmation prompt

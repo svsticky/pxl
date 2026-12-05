@@ -26,31 +26,46 @@
   overflow: hidden;
   border-radius: 5px;
   min-height: 300px;
+  background: var(--grey-darkest);
 }
 
 .album .album-cover {
   width: 100%;
   height: 100%;
   object-fit: cover;
-  -webkit-transition: transform 0.2s;
+  transition: transform 0.2s;
 }
 
-.album .album-title {
+.album .album-cover-empty {
+  background: var(--grey-dark);
+}
+
+.album .album-meta {
   background: linear-gradient(to bottom, rgba(0,0,0,0) 0%,
-                              rgba(0,0,0,0.5) 65%, rgba(0,0,0,0.59) 100%);
-  margin: 0;
-  padding: 5em 1em 1em 1em;
+                              rgba(0,0,0,0.55) 60%, rgba(0,0,0,0.72) 100%);
+  padding: 4.5em 1em 0.9em 1em;
   text-align: center;
-  font-size: 1rem;
-  color: var(--white-main);
-  font-weight: normal;
   z-index: 5;
   position: absolute;
   bottom: 0;
   left: 0;
   right: 0;
+}
+
+.album .album-title {
+  margin: 0;
+  font-size: 1rem;
+  color: var(--white-main);
+  font-weight: normal;
   text-shadow: 0px 0px 5px var(--grey-darkest);
-  -webkit-transition: color 0.2s;
+  transition: color 0.2s;
+}
+
+.album .album-info {
+  margin: 0.35em 0 0 0;
+  font-size: 0.8rem;
+  color: var(--white-darkest);
+  text-shadow: 0px 0px 5px var(--grey-darkest);
 }
 
 .album:hover .album-title {

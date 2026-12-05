@@ -32,10 +32,18 @@ Typical workflow:
 
 ```bash
 uv run pxl init                  # Configure S3 and deploy credentials
-uv run pxl upload /path/to/imgs  # Compress & upload a folder of JPEGs
-uv run pxl build                 # Generate the static HTML gallery
+uv run pxl list                  # List existing albums
+uv run pxl upload /path/to/imgs  # Convert (JPG/PNG/HEIC/WebP/...) & upload photos
+uv run pxl build                 # Incrementally generate the static HTML gallery
 uv run pxl preview               # Preview locally on http://localhost:8000
-uv run pxl deploy                # Deploy via rsync
+uv run pxl deploy                # Fast incremental deploy via rsync --times
+uv run pxl publish               # Build and deploy in one step
+```
+
+You can also upload and immediately publish in a single command:
+
+```bash
+uv run pxl upload /path/to/imgs --deploy
 ```
 
 Please refer to the [**User documentation**][pxl-docs] for full details.
@@ -44,6 +52,7 @@ Please refer to the [**User documentation**][pxl-docs] for full details.
 
 ```bash
 uv sync                          # Install runtime and dev dependencies
+uv run pytest                    # Run test suite
 uv run ruff check .              # Lint
 uv run ruff format --check .     # Check formatting
 uv run mypy --strict pxl         # Type check

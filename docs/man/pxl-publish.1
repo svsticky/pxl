@@ -1,0 +1,24 @@
+.TH "PXL PUBLISH" "1" "2026-12-05" "None" "pxl publish Manual"
+.SH NAME
+pxl\-publish \- Build the static site and deploy it in one...
+.SH SYNOPSIS
+.B pxl publish
+[OPTIONS]
+.SH DESCRIPTION
+Build the static site and deploy it in one step.
+.SH OPTIONS
+.TP
+\fB\-\-checksum\fP
+Use rsync --checksum instead of fast --times comparison
+.TP
+\fB\-\-times\fP / \-\-no\-times
+Preserve file modification times (disable if remote files are owned by another user)  [default: times]
+.TP
+\fB\-\-dry\-run\fP
+Build locally and preview deploy changes without modifying remote
+.TP
+\fB\-y,\fP \-\-yes
+Skip delete confirmation prompt
+.TP
+\fB\-v,\fP \-\-verbose
+Show detailed rsync/debug logs

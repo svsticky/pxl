@@ -1,14 +1,30 @@
-.TH "PXL UPLOAD" "1" "2026-12-04" "None" "pxl upload Manual"
+.TH "PXL UPLOAD" "1" "2026-12-05" "None" "pxl upload Manual"
 .SH NAME
-pxl\-upload \- Upload a directory to the photo hosting.
+pxl\-upload \- Convert and upload a directory of photos...
 .SH SYNOPSIS
 .B pxl upload
 [OPTIONS] DIR_NAME
 .SH DESCRIPTION
-.PP
-    Upload a directory to the photo hosting.
-    
+Convert and upload a directory of photos to S3.
 .SH OPTIONS
 .TP
+\fB\-\-name\fP TEXT
+Album display name
+.TP
+\fB\-\-date\fP TEXT
+Album date
+.TP
+\fB\-\-workers\fP INTEGER RANGE
+Number of parallel conversion/upload workers  [default: 4; 1<=x<=32]
+.TP
+\fB\-y,\fP \-\-yes
+Auto-confirm appending to existing album
+.TP
+\fB\-\-deploy\fP
+Automatically build and deploy after uploading
+.TP
 \fB\-\-force\fP
-Force break lock
+Force break remote lock
+.TP
+\fB\-v,\fP \-\-verbose
+Enable verbose logging
