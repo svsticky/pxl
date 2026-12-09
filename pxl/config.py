@@ -22,6 +22,7 @@ class Config:
     deploy_user: str
     deploy_path: str
     public_image_url: str
+    site_title: str = "Photos"
 
     def to_json(self) -> dict[str, str]:
         return {
@@ -34,6 +35,7 @@ class Config:
             "deploy_user": self.deploy_user,
             "deploy_path": self.deploy_path,
             "public_image_url": self.public_image_url,
+            "site_title": self.site_title,
         }
 
     @classmethod
@@ -48,6 +50,7 @@ class Config:
             deploy_user=data["deploy_user"],
             deploy_path=data["deploy_path"],
             public_image_url=data.get("public_image_url", ""),
+            site_title=data.get("site_title", "Photos"),
         )
 
 

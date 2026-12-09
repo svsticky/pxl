@@ -6,17 +6,72 @@
   <link rel="stylesheet" type="text/css" href="/css/normalize.css">
   <link rel="stylesheet" type="text/css" href="/css/theme.css">
   <link rel="stylesheet" type="text/css" href="/css/index.css">
-  <title></title>
+  <script src="/js/index.js" defer></script>
+  <title>{{ site_title }}</title>
 </head>
 <body>
-  <div class="albums">
-    {% for album in overview.albums|sort(reverse=true, attribute="created") %}
-    <a href="/{{ album.name_nav }}/" class="album">
-      <img src="{{ img_baseurl }}/{{ album.images[0].get_name("thumbnail_w_400") }}.jpg"
-           alt="{{ album.name_display }}" class="album-cover">
-      <h2 class="album-title">{{ album.name_display }}</h2>
-    </a>
-    {% endfor %}
-  </div>
+  <header class="site-header">
+    <div class="site-header-inner">
+      <div class="site-brand">
+        <h1 class="site-title">{{ site_title }}</h1>
+        {% if overview.albums %}
+        <p class="site-summary">
+          {{ overview.albums|length }} album{{ "" if overview.albums|length == 1 else "s" }}
+          &middot;
+          {{ total_photos }} photo{{ "" if total_photos == 1 else "s" }}
+        </p>
+        {% endif %}
+      </div>
+      <div id="search-slot" class="search-slot"></div>
+    </div>
+  </header>
+
+  <main class="gallery-main">
+    {% if album_groups %}
+      {% for year_label, albums in album_groups %}
+      <section class="year-section" data-year="{{ year_label }}">
+        <div class="year-header">
+          <h2 class="year-heading">{{ year_label }}</h2>
+          <span class="year-count" data-total="{{ albums|length }}">{{ albums|length }} album{{ "" if albums|length == 1 else "s" }}</span>
+        </div>
+        <div class="albums">
+          {% for album in albums %}
+          <a href="/{{ album.name_nav }}/"
+             class="album"
+             data-search="{{ (album.name_display ~ ' ' ~ album.name_nav ~ ' ' ~ album.created_human ~ ' ' ~ year_label ~ ' ' ~ year_label|replace('–', '-'))|lower }}">
+            <div class="album-thumb">
+              {% if album.images %}
+              <img loading="lazy" decoding="async"
+                   src="{{ img_baseurl }}/{{ album.images[0].get_name('thumbnail_w_400') }}.jpg"
+                   alt="{{ album.name_display }}"
+                   class="album-cover">
+              {% else %}
+              <div class="album-cover album-cover-empty" aria-hidden="true">
+                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round">
+                  <rect x="3" y="5" width="18" height="14" rx="2"/>
+                  <circle cx="8.5" cy="10.5" r="1.5"/>
+                  <path d="M21 16l-5-5L6 19"/>
+                </svg>
+              </div>
+              {% endif %}
+            </div>
+            <div class="album-meta">
+              <h3 class="album-title">{{ album.name_display }}</h3>
+              <p class="album-info">{{ album.created_human }} &middot; {{ album.images|length }} photo{{ "" if album.images|length == 1 else "s" }}</p>
+            </div>
+          </a>
+          {% endfor %}
+        </div>
+      </section>
+      {% endfor %}
+      <p id="no-results" class="empty-state" role="status" aria-live="polite" hidden>No albums match your search.</p>
+    {% else %}
+      <p class="empty-state">No albums yet.</p>
+    {% endif %}
+  </main>
+
+  <footer class="site-footer">
+    <a href="https://github.com/svsticky/pxl">Built with pxl</a>
+  </footer>
 </body>
 </html>
