@@ -1,75 +1,73 @@
 # Installation
 
-This page documents how to get `pxl` up and running. We will install:
+This page documents how to get `pxl` up and running. You only need:
 
- - Python 3.7
- - `pipenv`
+ - [`git`](https://git-scm.com/)
+ - [`uv`](https://docs.astral.sh/uv/) (handles Python 3.12+ and all dependencies automatically)
 
-## Ubuntu
+## Install `uv`
 
-Python 3.7 isn't packaged for Ubuntu. We need to configure Apt to fetch
-packages from the [`deadsnakes`][deadsnakes] ppa before we can install it.
-Also install `git`, which we'll need later.
+Follow the [official `uv` installation instructions][uv-install]. On Linux and
+macOS you can run:
 
-```
-$ sudo apt install software-properties-common git
-$ sudo add-apt-repository ppa:deadsnakes
-$ sudo apt update
+```bash
+$ curl -LsSf https://astral.sh/uv/install.sh | sh
 ```
 
-Now that the PPA is configured, we can install Python 3.7 and `pip`:
+Open a new terminal and verify `uv` is available:
 
-```
-$ sudo apt install python3.7 python3.7-dev python3-pip
-```
-
-`pxl` needs [`pipenv`][pipenv]. We will use `pip` to install it:
-
-```
-$ pip3 install --user --upgrade pipenv
+```bash
+$ uv --version
 ```
 
-`pipenv` needs to be in your `$PATH`. The `--user` flag of `pip` means it got
-installed in `$HOME/.local/bin`. Open your shell config (probably `~/.bashrc`)
-and add the following line to the bottom:
+## Run `pxl` from the repository
 
-```
-export PATH="$HOME/.local/bin:$PATH"
-```
+Clone the repository and run `pxl` with `uv run`:
 
-Open a new terminal, and type `pipenv help`. That should print some output
-other than `pipenv: Command not found`.
-
-We're almost there! Up next is actually getting `pxl` and running it. Get the
-code, install python dependencies, and run everything:
-
-```
+```bash
 # Get the code and change directories
 $ git clone https://github.com/svsticky/pxl.git
 $ cd pxl
 
-# Install dependencies
-$ pipenv sync
-
-# Run the app! It should print a help page.
-$ pipenv run pxl
-Usage: main.py [OPTIONS] COMMAND [ARGS]...
+# Run the app! uv automatically sets up Python and dependencies.
+$ uv run pxl --help
+Usage: pxl [OPTIONS] COMMAND [ARGS]...
 
   Photo management script for S3 albums.
 
 Options:
-  --help  Show this message and exit.
+  -v, --verbose  Enable verbose debug logging to stderr
+  --help         Show this message and exit.
 
 Commands:
-  build    Build a static site based on current state.
-  clean    Clean pxl files from system
-  deploy   Deploy the static output.
-  init     Initialize pxl configuration
-  preview  Run a local webserver on build output
-  upload   Upload a directory to the photo hosting.
+  build    Incrementally build the static site from remote state.
+  clean    Clean pxl configuration (and optionally build cache) from system.
+  delete   Delete an album and all of its pictures from S3.
+  deploy   Deploy the static output via rsync.
+  edit     Edit the name and date of an album.
+  init     Initialize pxl configuration.
+  list     List all albums stored in S3.
+  preview  Run a local webserver on build output.
+  publish  Build the static site and deploy it in one step.
+  upload   Convert and upload a directory of photos to S3.
 ```
 
-If you saw this: Congrats! You're golden!
+You can also pre-sync the environment explicitly with `uv sync --no-dev` (or
+`uv sync` if you also want development tools like `ruff`, `mypy`, and `mkdocs`).
 
- [deadsnakes]: https://launchpad.net/~deadsnakes/+archive/ubuntu/ppa
- [pipenv]: https://github.com/pypa/pipenv
+## Global installation (optional)
+
+If you want `pxl` available globally on your `$PATH` from any directory, install
+it as a `uv` tool:
+
+```bash
+$ uv tool install .
+$ pxl --help
+```
+
+`pxl` writes its static site build output to `~/.local/share/pxl/build` (or
+`$XDG_DATA_HOME/pxl/build` if `XDG_DATA_HOME` is set).
+
+If you saw the help output above: Congrats! You're golden!
+
+ [uv-install]: https://docs.astral.sh/uv/getting-started/installation/
