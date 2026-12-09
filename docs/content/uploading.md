@@ -56,8 +56,8 @@ $ uv run pxl build
 Preview the generated site locally:
 
 ```bash
-$ uv run pxl preview            # Serves on http://localhost:8000 by default
-$ uv run pxl preview --port 8080 --bind 127.0.0.1 --no-browser
+$ uv run pxl preview            # Serves on http://localhost:8000 (127.0.0.1) by default
+$ uv run pxl preview --port 8080 --bind 0.0.0.0 --no-browser
 ```
 
 Or build and deploy in one command:

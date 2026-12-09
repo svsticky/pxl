@@ -5,19 +5,17 @@ import datetime
 import functools
 import http.server
 import json
-import shlex
+import logging
 import shutil
 import socketserver
-import subprocess
 import sys
-import threading
 import time
-from dataclasses import dataclass
 from pathlib import Path
 
 import click
 from dateutil import parser
 from rich.console import Console
+from rich.markup import escape as escape_markup
 from rich.progress import (
     BarColumn,
     MofNCompleteColumn,
@@ -28,7 +26,7 @@ from rich.progress import (
 )
 from rich.table import Table
 
-from pxl import compress, config, generate, log, state, upload
+from pxl import compress, config, deploy, generate, state, upload
 
 package_dir = Path(__file__).resolve().parent
 repo_root = package_dir.parent
@@ -38,38 +36,33 @@ if (package_dir / "design").is_dir():
 else:
     design_dir = repo_root / "design"
 
-build_path = log.get_data_dir() / "build"
+build_path = config.get_data_dir() / "build"
 
 console = Console()
 err_console = Console(stderr=True)
-logger = log.get_logger()
-
-_RSYNC_EXIT_HINTS: dict[int, str] = {
-    1: "Syntax or usage error",
-    2: "Protocol incompatibility",
-    10: "Error in socket I/O",
-    11: "Error in file I/O (e.g. disk full or permission denied)",
-    12: "Error in rsync protocol data stream (remote rsync or SSH closed)",
-    20: "Interrupted by signal",
-    23: "Partial transfer: some files or attributes could not be transferred",
-    24: "Partial transfer: some source files vanished",
-    255: "SSH connection failed",
-}
+logger = logging.getLogger("pxl")
 
 
 class _ReusableTCPServer(socketserver.TCPServer):
     allow_reuse_address = True
 
 
-@dataclass
-class RsyncPlan:
-    transfers: list[str]
-    attr_updates: list[str]
-    deletions: list[str]
+def _configure_logging(*, verbose: bool) -> None:
+    """Configure stderr debug logging when verbose mode is requested."""
+    logger.propagate = False
+    for handler in list(logger.handlers):
+        logger.removeHandler(handler)
+        handler.close()
 
-    @property
-    def total_ops(self) -> int:
-        return len(self.transfers) + len(self.attr_updates) + len(self.deletions)
+    if verbose:
+        logger.setLevel(logging.DEBUG)
+        stream_handler = logging.StreamHandler(sys.stderr)
+        stream_handler.setLevel(logging.DEBUG)
+        stream_handler.setFormatter(logging.Formatter("[%(levelname)s] %(message)s"))
+        logger.addHandler(stream_handler)
+    else:
+        logger.setLevel(logging.WARNING)
+        logger.addHandler(logging.NullHandler())
 
 
 def validate_date(value: str) -> datetime.datetime:
@@ -77,7 +70,32 @@ def validate_date(value: str) -> datetime.datetime:
         date: datetime.datetime = parser.parse(value)
     except (ValueError, OverflowError) as exc:
         raise click.BadParameter("Wrong date input.") from exc
+    if date.tzinfo is not None:
+        date = date.astimezone().replace(tzinfo=None)
     return date
+
+
+def _normalize_endpoint(endpoint: str) -> tuple[str, bool]:
+    """Strip whitespace, accidental http(s):// scheme, and trailing slashes."""
+    raw = endpoint.strip()
+    cleaned = raw
+    for prefix in ("https://", "http://"):
+        if cleaned.lower().startswith(prefix):
+            cleaned = cleaned[len(prefix) :]
+            break
+    cleaned = cleaned.rstrip("/")
+    return cleaned, cleaned != raw
+
+
+def _load_state_or_exit(s3_client: upload.Client) -> state.Overview | None:
+    try:
+        return upload.load_state(s3_client)
+    except Exception as exc:
+        logger.exception("Failed to load remote state")
+        err_console.print(
+            f"[red]Failed to load remote state:[/red] {escape_markup(str(exc))}"
+        )
+        sys.exit(1)
 
 
 def _render_albums_table(overview: state.Overview) -> Table:
@@ -109,7 +127,7 @@ def _pick_album(overview: state.Overview, album_name: str | None) -> state.Album
         found = overview.find_album(album_name)
         if found is None:
             err_console.print(
-                f"[red]Album '{album_name}' does not exist.[/red] "
+                f"[red]Album '{escape_markup(album_name)}' does not exist.[/red] "
                 "Run [bold]pxl list[/bold] to see available albums."
             )
             sys.exit(1)
@@ -132,13 +150,7 @@ def _run_build(cfg: config.Config) -> generate.BuildStats:
     logger.info("Starting build into %s", output_dir)
 
     with upload.client(cfg, read_only=True) as s3_client:
-        try:
-            overview = upload.load_state(s3_client)
-        except Exception as exc:
-            logger.exception("Failed to load remote state")
-            err_console.print(f"[red]Failed to load remote state:[/red] {exc}")
-            err_console.print(f"[dim]Full log: {log.get_log_file()}[/dim]")
-            sys.exit(1)
+        overview = _load_state_or_exit(s3_client)
 
         if overview is None:
             err_console.print(
@@ -164,77 +176,6 @@ def _run_build(cfg: config.Config) -> generate.BuildStats:
     return stats
 
 
-def _parse_rsync_itemize(stdout: str) -> RsyncPlan:
-    """Parse `rsync --itemize-changes` output into transfers, attribute updates, and deletions."""
-    transfers: list[str] = []
-    attr_updates: list[str] = []
-    deletions: list[str] = []
-    for raw_line in stdout.splitlines():
-        line = raw_line.strip()
-        if not line:
-            continue
-        if line.startswith("*deleting"):
-            parts = line.split(None, 1)
-            if len(parts) == 2:
-                deletions.append(parts[1])
-        elif line.startswith((">f", "<f", "cf")):
-            parts = line.split(" ", 1)
-            if len(parts) == 2:
-                transfers.append(parts[1])
-        elif line.startswith(".f"):
-            parts = line.split(" ", 1)
-            if len(parts) == 2:
-                attr_updates.append(parts[1])
-    return RsyncPlan(
-        transfers=transfers,
-        attr_updates=attr_updates,
-        deletions=deletions,
-    )
-
-
-def _rsync_troubleshooting_hint(stderr_lines: list[str]) -> str | None:
-    joined = "\n".join(stderr_lines).lower()
-    if "failed to set times" in joined and "operation not permitted" in joined:
-        return (
-            "Hint: Existing files on the server appear to be owned by another user, "
-            "so rsync cannot update their timestamps in-place. Either fix ownership "
-            "on the server (`chown -R`) or deploy with `pxl deploy --checksum --no-times`."
-        )
-    if "permission denied" in joined:
-        return (
-            "Hint: Check SSH credentials/keys and write permissions on the remote "
-            "deploy directory."
-        )
-    if "host key verification failed" in joined:
-        return "Hint: Verify the server's SSH host key by connecting once with `ssh`."
-    return None
-
-
-def _print_rsync_failure(phase: str, returncode: int, stderr_lines: list[str]) -> None:
-    reason = _RSYNC_EXIT_HINTS.get(returncode, "Unexpected rsync error")
-    err_console.print(
-        f"\n[red bold]Deploy {phase} failed[/red bold] "
-        f"[red](rsync exit code {returncode}: {reason})[/red]"
-    )
-
-    non_empty = [line for line in stderr_lines if line.strip()]
-    if non_empty:
-        max_show = 20
-        err_console.print("[red]rsync error output:[/red]")
-        for line in non_empty[:max_show]:
-            err_console.print(f"  {line}")
-        if len(non_empty) > max_show:
-            err_console.print(
-                f"  [dim]... and {len(non_empty) - max_show} more error line(s)[/dim]"
-            )
-
-    hint = _rsync_troubleshooting_hint(non_empty)
-    if hint is not None:
-        err_console.print(f"[yellow]{hint}[/yellow]")
-
-    err_console.print(f"[dim]Full log saved to: {log.get_log_file()}[/dim]")
-
-
 def _run_deploy(
     cfg: config.Config,
     *,
@@ -244,166 +185,16 @@ def _run_deploy(
     yes: bool = False,
     verbose: bool = False,
 ) -> None:
-    output_dir = build_path
-    if not output_dir.is_dir():
-        err_console.print(
-            "[red]No build output to deploy.[/red] "
-            "Run [bold]pxl build[/bold] or [bold]pxl publish[/bold] first."
-        )
-        sys.exit(1)
-
-    if shutil.which("rsync") is None:
-        err_console.print("[red]rsync is not installed or not found on PATH.[/red]")
-        sys.exit(1)
-
-    dry_cmd = build_deploy_rsync(
-        output_dir, cfg, dry_run=True, checksum=checksum, times=times
+    deploy.run_deploy(
+        cfg,
+        build_path,
+        checksum=checksum,
+        times=times,
+        dry_run=dry_run,
+        yes=yes,
+        verbose=verbose,
+        err_console=err_console,
     )
-    logger.info("Running rsync dry-run: %s", shlex.join(dry_cmd))
-
-    with err_console.status("Checking remote differences with rsync..."):
-        dry_result = subprocess.run(
-            dry_cmd, capture_output=True, text=True, check=False
-        )
-
-    dry_stderr = dry_result.stderr.splitlines()
-    for line in dry_stderr:
-        if line.strip():
-            logger.error("rsync dry-run stderr: %s", line)
-
-    if dry_result.returncode != 0:
-        _print_rsync_failure("dry-run", dry_result.returncode, dry_stderr)
-        sys.exit(dry_result.returncode)
-
-    plan = _parse_rsync_itemize(dry_result.stdout)
-    logger.info(
-        "Deploy plan: %d upload(s), %d timestamp update(s), %d deletion(s)",
-        len(plan.transfers),
-        len(plan.attr_updates),
-        len(plan.deletions),
-    )
-
-    plan_parts = [
-        f"[bold]{len(plan.transfers)}[/bold] file(s) to upload",
-    ]
-    if plan.attr_updates:
-        plan_parts.append(f"[bold]{len(plan.attr_updates)}[/bold] timestamp update(s)")
-    plan_parts.append(f"[bold]{len(plan.deletions)}[/bold] file(s) to delete")
-    err_console.print(f"Deploy plan: {', '.join(plan_parts)}.")
-
-    if dry_run:
-        max_show = 25
-        if plan.transfers:
-            err_console.print("[cyan]Files to upload:[/cyan]")
-            for path in plan.transfers[:max_show]:
-                err_console.print(f"  + {path}")
-            if len(plan.transfers) > max_show:
-                err_console.print(f"  ... and {len(plan.transfers) - max_show} more")
-        if plan.attr_updates:
-            err_console.print("[dim]Timestamps to update in-place:[/dim]")
-            for path in plan.attr_updates[:max_show]:
-                err_console.print(f"  ~ {path}")
-            if len(plan.attr_updates) > max_show:
-                err_console.print(f"  ... and {len(plan.attr_updates) - max_show} more")
-        if plan.deletions:
-            err_console.print("[yellow]Files to delete:[/yellow]")
-            for path in plan.deletions[:max_show]:
-                err_console.print(f"  - {path}")
-            if len(plan.deletions) > max_show:
-                err_console.print(f"  ... and {len(plan.deletions) - max_show} more")
-        return
-
-    if plan.total_ops == 0:
-        err_console.print("[green]Remote site is already up to date.[/green]")
-        return
-
-    if plan.deletions and not yes:
-        max_show = 25
-        err_console.print(
-            f"[yellow]Warning: rsync will delete {len(plan.deletions)} remote file(s):[/yellow]"
-        )
-        for path in plan.deletions[:max_show]:
-            err_console.print(f"  [yellow]- {path}[/yellow]")
-        if len(plan.deletions) > max_show:
-            err_console.print(
-                f"  [yellow]... and {len(plan.deletions) - max_show} more[/yellow]"
-            )
-        if not click.confirm("Continue?"):
-            err_console.print("Aborted.")
-            return
-
-    real_cmd = build_deploy_rsync(
-        output_dir, cfg, dry_run=False, checksum=checksum, times=times
-    )
-    logger.info("Running rsync deploy: %s", shlex.join(real_cmd))
-
-    started = time.monotonic()
-    stderr_lines: list[str] = []
-
-    def _drain_stderr(stream: object) -> None:
-        if not hasattr(stream, "__iter__"):
-            return
-        for raw_line in stream:
-            line = str(raw_line).rstrip("\r\n")
-            if line:
-                stderr_lines.append(line)
-                logger.error("rsync stderr: %s", line)
-
-    proc = subprocess.Popen(
-        real_cmd,
-        stdout=subprocess.PIPE,
-        stderr=subprocess.PIPE,
-        text=True,
-    )
-    stderr_thread = threading.Thread(
-        target=_drain_stderr, args=(proc.stderr,), daemon=True
-    )
-    stderr_thread.start()
-
-    try:
-        with Progress(
-            SpinnerColumn(),
-            TextColumn("[progress.description]{task.description}"),
-            BarColumn(),
-            MofNCompleteColumn(),
-            TimeRemainingColumn(),
-            console=err_console,
-        ) as progress:
-            task_id = progress.add_task(
-                "Deploying via rsync", total=max(1, plan.total_ops)
-            )
-            assert proc.stdout is not None
-            for raw_line in proc.stdout:
-                line = raw_line.strip()
-                if not line:
-                    continue
-                logger.debug("rsync: %s", line)
-                if verbose:
-                    progress.console.print(f"  [dim]{line}[/dim]")
-                if line.startswith(("*deleting", ">f", "<f", "cf", ".f")):
-                    parts = line.split(None, 1)
-                    label = parts[1] if len(parts) == 2 else line
-                    if len(label) > 50:
-                        label = f"...{label[-47:]}"
-                    progress.advance(task_id)
-                    progress.update(task_id, description=f"Deploying ({label})")
-    except KeyboardInterrupt:
-        proc.terminate()
-        proc.wait()
-        stderr_thread.join(timeout=2)
-        err_console.print("\n[yellow]Deploy interrupted.[/yellow]")
-        sys.exit(130)
-
-    returncode = proc.wait()
-    stderr_thread.join(timeout=5)
-    elapsed = time.monotonic() - started
-
-    if returncode != 0:
-        _print_rsync_failure("transfer", returncode, stderr_lines)
-        sys.exit(returncode)
-
-    logger.info("Deploy completed successfully in %.1fs", elapsed)
-    err_console.print(f"[green]Deploy complete[/green] in {elapsed:.1f}s.")
 
 
 @click.group(name="pxl")
@@ -419,14 +210,14 @@ def cli(ctx: click.Context, verbose: bool) -> None:
     """Photo management script for S3 albums."""
     ctx.ensure_object(dict)
     ctx.obj["verbose"] = verbose
-    log.setup_logging(verbose=verbose)
+    _configure_logging(verbose=verbose)
     logger.debug("pxl invoked with args: %s", sys.argv[1:])
 
 
 def _is_verbose(ctx: click.Context, local_verbose: bool = False) -> bool:
     root_verbose = bool(ctx.obj.get("verbose", False)) if ctx.obj else False
     if local_verbose and not root_verbose:
-        log.setup_logging(verbose=True)
+        _configure_logging(verbose=True)
     return root_verbose or local_verbose
 
 
@@ -448,24 +239,29 @@ def init_cmd(force: bool, skip_test: bool) -> None:
         sys.exit(1)
 
     err_console.print("We need some information. Please answer the prompts.")
-    err_console.print("Defaults are shown in [brackets].\n")
+    err_console.print(r"Defaults are shown in \[brackets]." + "\n")
 
-    s3_endpoint = click.prompt(
+    raw_s3_endpoint = click.prompt(
         "S3 endpoint",
         default=existing.s3_endpoint if existing else "digitaloceanspaces.com",
     )
+    s3_endpoint, endpoint_normalized = _normalize_endpoint(raw_s3_endpoint)
+    if endpoint_normalized:
+        err_console.print(
+            f"[dim]Normalized S3 endpoint to '{escape_markup(s3_endpoint)}'.[/dim]"
+        )
     s3_region = click.prompt(
         "S3 region",
         default=existing.s3_region if existing else "ams3",
-    )
+    ).strip()
     s3_bucket = click.prompt(
         "S3 bucket",
         default=existing.s3_bucket if existing else None,
-    )
+    ).strip()
     s3_key_id = click.prompt(
         "S3 key ID",
         default=existing.s3_key_id if existing else None,
-    )
+    ).strip()
     if existing is not None:
         secret_input = click.prompt(
             "S3 key secret (leave blank to keep existing)",
@@ -480,22 +276,29 @@ def init_cmd(force: bool, skip_test: bool) -> None:
     deploy_host = click.prompt(
         "Deploy host",
         default=existing.deploy_host if existing else None,
-    )
+    ).strip()
     deploy_user = click.prompt(
         "Deploy user",
         default=existing.deploy_user if existing else None,
-    )
+    ).strip()
     deploy_path = click.prompt(
         "Deploy path",
         default=existing.deploy_path if existing else None,
+    ).strip()
+    public_image_url = (
+        click.prompt(
+            "Public image base URL (optional)",
+            default=existing.public_image_url if existing else "",
+        )
+        .strip()
+        .rstrip("/")
     )
-    public_image_url = click.prompt(
-        "Public image base URL (optional)",
-        default=existing.public_image_url if existing else "",
-    )
-    site_title = click.prompt(
-        "Site title",
-        default=existing.site_title if existing else "Photos",
+    site_title = (
+        click.prompt(
+            "Site title",
+            default=existing.site_title if existing else "Photos",
+        ).strip()
+        or "Photos"
     )
 
     cfg = config.Config(
@@ -519,10 +322,12 @@ def init_cmd(force: bool, skip_test: bool) -> None:
         ok, message = upload.test_connection(cfg)
         if ok:
             logger.info("S3 connection test succeeded: %s", message)
-            err_console.print(f"[green]{message}[/green]")
+            err_console.print(f"[green]{escape_markup(message)}[/green]")
         else:
             logger.warning("S3 connection test failed: %s", message)
-            err_console.print(f"[yellow]S3 connection check failed:[/yellow] {message}")
+            err_console.print(
+                f"[yellow]S3 connection check failed:[/yellow] {escape_markup(message)}"
+            )
 
 
 @cli.command(name="clean")
@@ -560,13 +365,7 @@ def list_cmd(as_json: bool) -> None:
     """List all albums stored in S3."""
     cfg = config.load()
     with upload.client(cfg, read_only=True) as s3_client:
-        try:
-            overview = upload.load_state(s3_client)
-        except Exception as exc:
-            logger.exception("Failed to load remote state")
-            err_console.print(f"[red]Failed to load remote state:[/red] {exc}")
-            err_console.print(f"[dim]Full log: {log.get_log_file()}[/dim]")
-            sys.exit(1)
+        overview = _load_state_or_exit(s3_client)
 
     if overview is None or not overview.albums:
         if as_json:
@@ -601,6 +400,7 @@ def list_cmd(as_json: bool) -> None:
 @click.option("-y", "--yes", is_flag=True, help="Auto-confirm merge/deploy prompts")
 @click.option(
     "--deploy",
+    "do_deploy",
     is_flag=True,
     help="Automatically build and deploy after editing",
 )
@@ -613,7 +413,7 @@ def edit_cmd(
     new_name: str | None,
     new_date: str | None,
     yes: bool,
-    deploy: bool,
+    do_deploy: bool,
     force: bool,
     verbose: bool,
 ) -> None:
@@ -621,31 +421,30 @@ def edit_cmd(
     is_verbose = _is_verbose(ctx, verbose)
     cfg = config.load()
     with upload.client(cfg, break_lock=force) as s3_client:
-        try:
-            overview = upload.load_state(s3_client) or state.Overview.empty()
-        except Exception as exc:
-            logger.exception("Failed to load remote state")
-            err_console.print(f"[red]Failed to load remote state:[/red] {exc}")
-            err_console.print(f"[dim]Full log: {log.get_log_file()}[/dim]")
-            sys.exit(1)
+        overview = _load_state_or_exit(s3_client) or state.Overview.empty()
 
         old_album = _pick_album(overview, album_name)
 
-        resolved_name = (
-            new_name
-            if new_name is not None
-            else click.prompt(
+        if new_name is None and new_date is None:
+            resolved_name = click.prompt(
                 "What should the new album name be?", default=old_album.name_display
-            )
-        )
-        if new_date is not None:
-            resolved_date = validate_date(new_date)
-        else:
+            ).strip()
             resolved_date = click.prompt(
                 "What should the new album date be?",
-                default=str(old_album.created),
+                default=old_album.created.strftime("%Y-%m-%d %H:%M:%S"),
                 value_proc=validate_date,
             )
+        else:
+            resolved_name = (
+                new_name.strip() if new_name is not None else old_album.name_display
+            )
+            resolved_date = (
+                validate_date(new_date) if new_date is not None else old_album.created
+            )
+
+        if not resolved_name:
+            err_console.print("[red]Album name cannot be empty.[/red]")
+            sys.exit(1)
 
         alt_album = overview.get_album_by_name(resolved_name)
         if alt_album and resolved_name != old_album.name_display:
@@ -656,7 +455,10 @@ def edit_cmd(
                 )
             merged_album = copy.deepcopy(alt_album)
             merged_album.created = resolved_date
-            merged_album.images = alt_album.images + old_album.images
+            seen_uuids = {img.remote_uuid for img in alt_album.images}
+            merged_album.images = list(alt_album.images) + [
+                img for img in old_album.images if img.remote_uuid not in seen_uuids
+            ]
             overview = overview.remove_album(old_album)
             overview = overview.edit_album(alt_album, merged_album)
             upload.save_state(s3_client, overview)
@@ -666,7 +468,8 @@ def edit_cmd(
                 merged_album.name_display,
             )
             err_console.print(
-                f"[green]Merged '{old_album.name_display}' into '{merged_album.name_display}'.[/green]"
+                f"[green]Merged '{escape_markup(old_album.name_display)}' "
+                f"into '{escape_markup(merged_album.name_display)}'.[/green]"
             )
         else:
             updated_album = copy.deepcopy(old_album)
@@ -686,11 +489,11 @@ def edit_cmd(
                 updated_album.name_nav,
             )
             err_console.print(
-                f"[green]Updated album '{updated_album.name_display}' "
+                f"[green]Updated album '{escape_markup(updated_album.name_display)}' "
                 f"(slug: {updated_album.name_nav}).[/green]"
             )
 
-    if deploy:
+    if do_deploy:
         _run_build(cfg)
         _run_deploy(cfg, yes=yes, verbose=is_verbose)
     else:
@@ -711,10 +514,14 @@ def edit_cmd(
     help="Number of parallel conversion/upload workers",
 )
 @click.option(
-    "-y", "--yes", is_flag=True, help="Auto-confirm appending to existing album"
+    "-y",
+    "--yes",
+    is_flag=True,
+    help="Auto-confirm appending to existing album (and deploy deletions with --deploy)",
 )
 @click.option(
     "--deploy",
+    "do_deploy",
     is_flag=True,
     help="Automatically build and deploy after uploading",
 )
@@ -728,7 +535,7 @@ def upload_cmd(
     album_date: str | None,
     workers: int,
     yes: bool,
-    deploy: bool,
+    do_deploy: bool,
     force: bool,
     verbose: bool,
 ) -> None:
@@ -738,7 +545,9 @@ def upload_cmd(
 
     dir_path = Path(dir_name)
     if not dir_path.is_dir():
-        err_console.print(f"[red]{dir_path} is not a directory.[/red]")
+        err_console.print(
+            f"[red]{escape_markup(str(dir_path))} is not a directory.[/red]"
+        )
         sys.exit(1)
 
     image_files = compress.find_images(dir_path)
@@ -747,7 +556,7 @@ def upload_cmd(
             sorted(ext.lstrip(".").upper() for ext in compress.SUPPORTED_EXTENSIONS)
         )
         err_console.print(
-            f"[red]{dir_path} does not contain any supported image files.[/red]\n"
+            f"[red]{escape_markup(str(dir_path))} does not contain any supported image files.[/red]\n"
             f"Supported formats: {supported}"
         )
         sys.exit(1)
@@ -763,14 +572,15 @@ def upload_cmd(
         f"Found [bold]{len(image_files)}[/bold] image(s) ({format_summary})."
     )
 
-    detected_date = compress.extract_capture_date(image_files)
-    if detected_date is not None:
-        logger.debug("Detected EXIF capture date: %s", detected_date.isoformat())
-        err_console.print(
-            f"Detected capture date from EXIF: [cyan]{detected_date.strftime('%Y-%m-%d %H:%M')}[/cyan]"
-        )
+    detected_date: datetime.datetime | None = None
+    if album_date is None:
+        detected_date = compress.extract_capture_date(image_files)
+        if detected_date is not None:
+            logger.debug("Detected EXIF capture date: %s", detected_date.isoformat())
+            err_console.print(
+                f"Detected capture date from EXIF: [cyan]{detected_date.strftime('%Y-%m-%d %H:%M')}[/cyan]"
+            )
 
-    started = time.monotonic()
     with upload.client(cfg, break_lock=force) as s3_client:
         resolved_name = (
             album_name
@@ -779,18 +589,20 @@ def upload_cmd(
                 "What name should the album have?",
                 default=dir_path.resolve().name.title(),
             )
-        )
+        ).strip()
 
-        try:
-            overview = upload.load_state(s3_client) or state.Overview.empty()
-        except Exception as exc:
-            logger.exception("Failed to load remote state")
-            err_console.print(f"[red]Failed to load remote state:[/red] {exc}")
-            err_console.print(f"[dim]Full log: {log.get_log_file()}[/dim]")
+        if not resolved_name:
+            err_console.print("[red]Album name cannot be empty.[/red]")
             sys.exit(1)
+
+        overview = _load_state_or_exit(s3_client) or state.Overview.empty()
 
         album = overview.get_album_by_name(resolved_name)
         if album is not None:
+            if album_date is not None:
+                err_console.print(
+                    "[yellow]Note: --date is ignored when appending to an existing album.[/yellow]"
+                )
             if not yes:
                 click.confirm(
                     f"Album '{resolved_name}' already exists ({len(album.images)} photos). "
@@ -815,7 +627,7 @@ def upload_cmd(
             slug = overview.unique_slug(resolved_name)
             logger.info("Creating album '%s' (slug: %s)", resolved_name, slug)
             err_console.print(
-                f"Creating new album [bold]{resolved_name}[/bold] (slug: {slug})."
+                f"Creating new album [bold]{escape_markup(resolved_name)}[/bold] (slug: {slug})."
             )
             album = state.Album(
                 name_display=resolved_name,
@@ -824,6 +636,7 @@ def upload_cmd(
                 images=[],
             )
 
+        started = time.monotonic()
         with Progress(
             SpinnerColumn(),
             TextColumn("[progress.description]{task.description}"),
@@ -833,14 +646,15 @@ def upload_cmd(
             console=err_console,
         ) as progress:
             task_id = progress.add_task(
-                f"Uploading to {album.name_display}", total=len(image_files)
+                f"Uploading to {escape_markup(album.name_display)}",
+                total=len(image_files),
             )
 
             def _on_progress(path: Path, status: str) -> None:
                 progress.advance(task_id)
                 progress.update(
                     task_id,
-                    description=f"Uploading ({status}: {path.name})",
+                    description=f"Uploading ({status}: {escape_markup(path.name)})",
                 )
 
             try:
@@ -877,10 +691,18 @@ def upload_cmd(
     if batch_result.failed:
         err_console.print("[red]Failed files:[/red]")
         for path, reason in batch_result.failed:
-            err_console.print(f"  - {path.name}: {reason}")
-        err_console.print(f"[dim]Full log saved to: {log.get_log_file()}[/dim]")
+            err_console.print(
+                f"  - {escape_markup(path.name)}: {escape_markup(reason)}"
+            )
+        if do_deploy:
+            err_console.print(
+                "[yellow]Skipping --deploy because some uploads failed.[/yellow] "
+                "Fix or re-run [bold]pxl upload[/bold], or run [bold]pxl publish[/bold] "
+                "to deploy the uploaded photos."
+            )
+        sys.exit(1)
 
-    if deploy:
+    if do_deploy:
         _run_build(cfg)
         _run_deploy(cfg, yes=yes, verbose=is_verbose)
     else:
@@ -901,7 +723,12 @@ def build_cmd(ctx: click.Context, verbose: bool) -> None:
 
 @cli.command(name="preview")
 @click.option("--port", default=8000, show_default=True, type=int, help="Port to use")
-@click.option("--bind", default="", help="Address to bind on (default: all interfaces)")
+@click.option(
+    "--bind",
+    default="127.0.0.1",
+    show_default=True,
+    help="Address to bind on (use 0.0.0.0 for all interfaces)",
+)
 @click.option(
     "--no-browser", is_flag=True, help="Do not open a web browser automatically"
 )
@@ -914,9 +741,8 @@ def preview_cmd(port: int, bind: str, no_browser: bool) -> None:
         )
         sys.exit(1)
 
-    url = f"http://localhost:{port}"
-    if not no_browser:
-        click.launch(url)
+    url_host = "localhost" if bind in ("", "0.0.0.0", "::", "127.0.0.1") else bind
+    url = f"http://{url_host}:{port}"
 
     server_address = (bind, port)
     handler_class = functools.partial(
@@ -924,8 +750,10 @@ def preview_cmd(port: int, bind: str, no_browser: bool) -> None:
     )
     with _ReusableTCPServer(server_address, handler_class) as httpd:
         err_console.print(
-            f"Serving [bold]{output_dir}[/bold] at {url} (Ctrl-C to stop)"
+            f"Serving [bold]{escape_markup(str(output_dir))}[/bold] at {url} (Ctrl-C to stop)"
         )
+        if not no_browser:
+            click.launch(url)
         try:
             httpd.serve_forever()
         except KeyboardInterrupt:
@@ -945,12 +773,6 @@ def preview_cmd(port: int, bind: str, no_browser: bool) -> None:
     help="Preserve file modification times (disable if remote files are owned by another user)",
 )
 @click.option(
-    "--build",
-    "do_build",
-    is_flag=True,
-    help="Run `pxl build` before deploying",
-)
-@click.option(
     "--dry-run",
     is_flag=True,
     help="Preview files that would be uploaded or deleted without changing remote",
@@ -962,23 +784,13 @@ def deploy_cmd(
     ctx: click.Context,
     checksum: bool,
     times: bool,
-    do_build: bool,
     dry_run: bool,
     yes: bool,
     verbose: bool,
 ) -> None:
     """Deploy the static output via rsync."""
     is_verbose = _is_verbose(ctx, verbose)
-    if not config.is_initialized():
-        err_console.print(
-            "[red]Config not initialized.[/red] Please run [bold]pxl init[/bold] first."
-        )
-        sys.exit(1)
-
     cfg = config.load()
-    if do_build:
-        _run_build(cfg)
-
     _run_deploy(
         cfg,
         checksum=checksum,
@@ -1031,50 +843,17 @@ def publish_cmd(
     )
 
 
-def build_deploy_rsync(
-    output_dir: Path,
-    cfg: config.Config,
-    dry_run: bool = False,
-    checksum: bool = False,
-    times: bool = True,
-) -> list[str]:
-    """
-    Build the rsync command for deploying static output.
-
-    Uses `--times --omit-dir-times` by default to match deterministic
-    content-based file mtimes in O(1) stat() calls without attempting to
-    modify directory timestamps. Uses `--itemize-changes` so pxl can render
-    clean progress bars and capture stderr without flooding the terminal.
-    """
-    result = [
-        "rsync",
-        "--recursive",
-        "--itemize-changes",
-        "--compress",
-        "--partial",
-        "--delete",
-    ]
-
-    if times:
-        result.append("--times")
-        result.append("--omit-dir-times")
-
-    if checksum:
-        result.append("--checksum")
-
-    if dry_run:
-        result.append("--dry-run")
-
-    result.append(f"{output_dir}/")
-    result.append(f"{cfg.deploy_user}@{cfg.deploy_host}:{cfg.deploy_path}")
-    return result
-
-
 @cli.command(name="delete")
 @click.argument("album_name", required=False)
-@click.option("-y", "--yes", is_flag=True, help="Skip confirmation prompt")
+@click.option(
+    "-y",
+    "--yes",
+    is_flag=True,
+    help="Skip confirmation prompt (and deploy deletions with --deploy)",
+)
 @click.option(
     "--deploy",
+    "do_deploy",
     is_flag=True,
     help="Automatically build and deploy after deleting",
 )
@@ -1085,7 +864,7 @@ def delete_cmd(
     ctx: click.Context,
     album_name: str | None,
     yes: bool,
-    deploy: bool,
+    do_deploy: bool,
     force: bool,
     verbose: bool,
 ) -> None:
@@ -1094,13 +873,7 @@ def delete_cmd(
     cfg = config.load()
 
     with upload.client(cfg, break_lock=force) as s3_client:
-        try:
-            overview = upload.load_state(s3_client) or state.Overview.empty()
-        except Exception as exc:
-            logger.exception("Failed to load remote state")
-            err_console.print(f"[red]Failed to load remote state:[/red] {exc}")
-            err_console.print(f"[dim]Full log: {log.get_log_file()}[/dim]")
-            sys.exit(1)
+        overview = _load_state_or_exit(s3_client) or state.Overview.empty()
 
         album = _pick_album(overview, album_name)
         photo_count = len(album.images)
@@ -1122,13 +895,22 @@ def delete_cmd(
                 console=err_console,
             ) as progress:
                 task_id = progress.add_task(
-                    f"Deleting S3 objects for {album.name_display}", total=len(keys)
+                    f"Deleting S3 objects for {escape_markup(album.name_display)}",
+                    total=len(keys),
                 )
-                upload.delete_images(
-                    s3_client,
-                    keys,
-                    on_batch=lambda count: progress.advance(task_id, count),
-                )
+                try:
+                    upload.delete_images(
+                        s3_client,
+                        keys,
+                        on_batch=lambda count: progress.advance(task_id, count),
+                    )
+                except RuntimeError as exc:
+                    logger.error("Failed to delete S3 objects: %s", exc)
+                    err_console.print(
+                        f"[red]Failed to delete S3 objects:[/red] {escape_markup(str(exc))}\n"
+                        "[yellow]Remote state.json was not modified; re-run `pxl delete` to retry.[/yellow]"
+                    )
+                    sys.exit(1)
 
         overview = overview.remove_album(album)
         upload.save_state(s3_client, overview)
@@ -1139,11 +921,11 @@ def delete_cmd(
             len(keys),
         )
         err_console.print(
-            f"[green]Deleted album '{album.name_display}' "
+            f"[green]Deleted album '{escape_markup(album.name_display)}' "
             f"({photo_count} photo(s), {len(keys)} S3 object(s)).[/green]"
         )
 
-    if deploy:
+    if do_deploy:
         _run_build(cfg)
         _run_deploy(cfg, yes=yes, verbose=is_verbose)
     else:

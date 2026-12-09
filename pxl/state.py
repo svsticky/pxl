@@ -23,6 +23,15 @@ _MONTHS = (
     "Dec",
 )
 
+RESERVED_SLUGS: frozenset[str] = frozenset({"css", "js"})
+
+
+def _sort_key_created(album: Album) -> datetime.datetime:
+    dt = album.created
+    if dt.tzinfo is not None:
+        return dt.astimezone(datetime.UTC).replace(tzinfo=None)
+    return dt
+
 
 def slugify(name: str) -> str:
     """Convert an album display name into a URL- and filesystem-safe slug."""
@@ -68,18 +77,31 @@ class Image:
     source_hash: str | None = None
 
     @classmethod
-    def from_json(cls, json: dict[str, Any]) -> Image | None:
+    def from_json(cls, json: Any) -> Image | None:
+        if not isinstance(json, dict):
+            return None
         try:
             available_sizes = json.get("available_sizes", ["original"])
+            if not isinstance(available_sizes, list) or not all(
+                isinstance(x, str) for x in available_sizes
+            ):
+                return None
             sizes_parsed = [Size[x] for x in available_sizes]
+
             source_hash = json.get("source_hash")
+            if source_hash is not None and not isinstance(source_hash, str):
+                return None
+
+            raw_uuid = json["remote_uuid"]
+            if not isinstance(raw_uuid, str):
+                return None
 
             return cls(
-                remote_uuid=uuid.UUID(json["remote_uuid"]),
+                remote_uuid=uuid.UUID(raw_uuid),
                 available_sizes=sizes_parsed,
-                source_hash=source_hash if isinstance(source_hash, str) else None,
+                source_hash=source_hash,
             )
-        except KeyError:
+        except (KeyError, ValueError, TypeError):
             return None
 
     def to_json(self) -> dict[str, Any]:
@@ -126,18 +148,35 @@ class Album:
 
     @classmethod
     def from_json(cls, json: Any) -> Album | None:
-        assert isinstance(json, dict)
+        if not isinstance(json, dict):
+            return None
         try:
             name_display = json["name_display"]
             name_nav = json["name_nav"]
-            images = filter_optionals([Image.from_json(img) for img in json["images"]])
+            raw_images = json["images"]
+            raw_created = json["created"]
+            if (
+                not isinstance(name_display, str)
+                or not isinstance(name_nav, str)
+                or not isinstance(raw_images, list)
+                or not isinstance(raw_created, str)
+            ):
+                return None
+
+            images: list[Image] = []
+            for raw_img in raw_images:
+                parsed_img = Image.from_json(raw_img)
+                if parsed_img is None:
+                    return None
+                images.append(parsed_img)
+
             return cls(
                 images=images,
                 name_display=name_display,
                 name_nav=name_nav,
-                created=datetime.datetime.fromisoformat(json["created"]),
+                created=datetime.datetime.fromisoformat(raw_created),
             )
-        except KeyError:
+        except (KeyError, ValueError, TypeError):
             return None
 
     def to_json(self) -> dict[str, Any]:
@@ -164,9 +203,6 @@ class Album:
             name_nav=self.name_nav,
         )
 
-    def has_source_hash(self, source_hash: str) -> bool:
-        return any(image.source_hash == source_hash for image in self.images)
-
 
 @dataclass
 class Overview:
@@ -174,20 +210,27 @@ class Overview:
 
     @classmethod
     def from_json(cls, json: Any) -> Overview | None:
-        assert isinstance(json, dict)
+        if not isinstance(json, dict):
+            return None
         try:
-            albums = filter_optionals(
-                [Album.from_json(album) for album in json["albums"]]
-            )
+            raw_albums = json["albums"]
+            if not isinstance(raw_albums, list):
+                return None
+            albums: list[Album] = []
+            for raw_album in raw_albums:
+                parsed_album = Album.from_json(raw_album)
+                if parsed_album is None:
+                    return None
+                albums.append(parsed_album)
             return cls(albums=albums)
-        except KeyError:
+        except (KeyError, ValueError, TypeError):
             return None
 
     def to_json(self) -> dict[str, Any]:
         return {"albums": [album.to_json() for album in self.albums]}
 
     def sorted_albums(self) -> list[Album]:
-        return sorted(self.albums, key=lambda album: album.created, reverse=True)
+        return sorted(self.albums, key=_sort_key_created, reverse=True)
 
     def albums_by_academic_year(self) -> list[tuple[str, list[Album]]]:
         """Group albums by academic year (Aug 1 – Jul 31), newest year and album first."""
@@ -195,7 +238,7 @@ class Overview:
         for album in self.sorted_albums():
             grouped.setdefault(album.academic_year_start, []).append(album)
         return [
-            (f"{year}\u2013{year + 1}", grouped[year])
+            (grouped[year][0].academic_year_label, grouped[year])
             for year in sorted(grouped, reverse=True)
         ]
 
@@ -234,7 +277,7 @@ class Overview:
     def unique_slug(self, name_display: str, exclude: Album | None = None) -> str:
         """Return a unique URL-safe slug for `name_display`."""
         base = slugify(name_display)
-        used_slugs = {
+        used_slugs = set(RESERVED_SLUGS) | {
             album.name_nav
             for album in self.albums
             if exclude is None or album.name_display != exclude.name_display
@@ -265,7 +308,3 @@ class Overview:
     @classmethod
     def empty(cls) -> Overview:
         return cls(albums=[])
-
-
-def filter_optionals[T](elems: list[T | None]) -> list[T]:
-    return [elem for elem in elems if elem is not None]

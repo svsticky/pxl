@@ -38,7 +38,7 @@
           {% for album in albums %}
           <a href="/{{ album.name_nav }}/"
              class="album"
-             data-search="{{ (album.name_display ~ ' ' ~ album.created_human ~ ' ' ~ year_label ~ ' ' ~ year_label|replace('–', '-'))|lower }}">
+             data-search="{{ (album.name_display ~ ' ' ~ album.name_nav ~ ' ' ~ album.created_human ~ ' ' ~ year_label ~ ' ' ~ year_label|replace('–', '-'))|lower }}">
             <div class="album-thumb">
               {% if album.images %}
               <img loading="lazy" decoding="async"
@@ -64,7 +64,7 @@
         </div>
       </section>
       {% endfor %}
-      <p id="no-results" class="empty-state" hidden>No albums match your search.</p>
+      <p id="no-results" class="empty-state" role="status" aria-live="polite" hidden>No albums match your search.</p>
     {% else %}
       <p class="empty-state">No albums yet.</p>
     {% endif %}

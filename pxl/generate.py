@@ -1,15 +1,16 @@
 from __future__ import annotations
 
 import hashlib
+import logging
 import os
 from dataclasses import dataclass
 from pathlib import Path
 
 import jinja2
 
-from pxl import log, state
+from pxl import state
 
-logger = log.get_logger()
+logger = logging.getLogger("pxl")
 
 # Deterministic past mtime window: 2020-01-01T00:00:00Z .. 2025-01-01T00:00:00Z.
 # Identical content always receives the exact same (size, mtime) across machines
@@ -102,6 +103,25 @@ def _prune_stale(
                 pass
 
 
+def _validate_album_slug(name_nav: str, output_dir: Path, seen_slugs: set[str]) -> Path:
+    """Validate that an album slug is safe, unique, and stays inside `output_dir`."""
+    if not name_nav or "/" in name_nav or "\\" in name_nav or name_nav in (".", ".."):
+        raise ValueError(f"Unsafe album slug: {name_nav!r}")
+    if name_nav in state.RESERVED_SLUGS:
+        raise ValueError(
+            f"Album slug {name_nav!r} collides with a reserved static directory"
+        )
+    if name_nav in seen_slugs:
+        raise ValueError(f"Duplicate album slug: {name_nav!r}")
+
+    album_dir = output_dir / name_nav
+    if album_dir.resolve().parent != output_dir.resolve():
+        raise ValueError(f"Album slug {name_nav!r} resolves outside output directory")
+
+    seen_slugs.add(name_nav)
+    return album_dir
+
+
 def build(
     overview: state.Overview,
     output_dir: Path,
@@ -111,9 +131,10 @@ def build(
     site_title: str = "Photos",
 ) -> BuildStats:
     """Incrementally build a static site with deterministic content-based mtimes."""
-    index_template = load_template(template_dir / "index.html.j2")
-    album_template = load_template(template_dir / "album.html.j2")
-    photo_template = load_template(template_dir / "photo.html.j2")
+    env = jinja2.Environment(autoescape=True)
+    index_template = load_template(template_dir / "index.html.j2", env=env)
+    album_template = load_template(template_dir / "album.html.j2", env=env)
+    photo_template = load_template(template_dir / "photo.html.j2", env=env)
 
     output_dir.mkdir(parents=True, exist_ok=True)
     stats = BuildStats()
@@ -128,7 +149,7 @@ def build(
 
     _sync_static_assets(template_dir, output_dir, expected_files, stats)
 
-    img_baseurl = public_image_url or bucket_puburl
+    img_baseurl = (public_image_url or bucket_puburl).rstrip("/")
 
     album_groups = overview.albums_by_academic_year()
     total_photos = sum(len(album.images) for album in overview.albums)
@@ -144,8 +165,9 @@ def build(
         ),
     )
 
+    seen_slugs: set[str] = set()
     for album in overview.albums:
-        album_dir = output_dir / album.name_nav
+        album_dir = _validate_album_slug(album.name_nav, output_dir, seen_slugs)
         _emit(
             album_dir / "index.html",
             album_template.render(
@@ -190,7 +212,10 @@ def build(
     return stats
 
 
-def load_template(template_file: Path) -> jinja2.Template:
+def load_template(
+    template_file: Path, *, env: jinja2.Environment | None = None
+) -> jinja2.Template:
     """Load a Jinja template from a file with HTML autoescaping enabled."""
-    with template_file.open() as f:
-        return jinja2.Environment(autoescape=True).from_string(f.read())
+    jinja_env = env if env is not None else jinja2.Environment(autoescape=True)
+    with template_file.open(encoding="utf-8") as f:
+        return jinja_env.from_string(f.read())

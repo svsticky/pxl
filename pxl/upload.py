@@ -3,6 +3,7 @@ from __future__ import annotations
 import datetime
 import getpass
 import json
+import logging
 import socket
 import sys
 import tempfile
@@ -18,10 +19,10 @@ from typing import Any
 import boto3
 from botocore.config import Config as BotoConfig
 
-from pxl import compress, config, log, state
+from pxl import compress, config, state
 
 _S3_DELETE_BATCH_LIMIT = 1000
-logger = log.get_logger()
+logger = logging.getLogger("pxl")
 
 
 @dataclass
@@ -92,15 +93,27 @@ def test_connection(cfg: config.Config) -> tuple[bool, str]:
         return False, str(exc)
 
 
-def _read_existing_lock(boto: Any, bucket: str) -> Lock | None:
-    resp = boto.list_objects_v2(Prefix="lock.json", Bucket=bucket)
-    for obj in resp.get("Contents", []):
-        if obj.get("Key") != "lock.json":
-            continue
+def _read_existing_lock(boto: Any, bucket: str) -> tuple[Lock | None, bool]:
+    """
+    Read remote `lock.json` if present.
+
+    Returns `(lock, is_corrupt)`:
+    - `(None, False)` when no lock exists
+    - `(Lock, False)` when a valid lock exists
+    - `(None, True)` when `lock.json` exists but cannot be parsed
+    """
+    try:
         object_data = boto.get_object(Key="lock.json", Bucket=bucket)
+    except boto.exceptions.NoSuchKey:
+        return None, False
+
+    try:
         lock_json = json.load(object_data["Body"])
-        return Lock.from_json(lock_json)
-    return None
+        if not isinstance(lock_json, dict):
+            return None, True
+        return Lock.from_json(lock_json), False
+    except (json.JSONDecodeError, KeyError, ValueError, TypeError):
+        return None, True
 
 
 @contextmanager
@@ -115,12 +128,16 @@ def client(
 
     placed_lock = False
     try:
-        existing_lock = _read_existing_lock(boto, cfg.s3_bucket)
-        if existing_lock is not None:
-            lock_info = (
-                f"{existing_lock.user}@{existing_lock.hostname} "
-                f"since {existing_lock.start_time}"
-            )
+        existing_lock, lock_corrupt = _read_existing_lock(boto, cfg.s3_bucket)
+        if existing_lock is not None or lock_corrupt:
+            if existing_lock is not None:
+                lock_info = (
+                    f"{existing_lock.user}@{existing_lock.hostname} "
+                    f"since {existing_lock.start_time}"
+                )
+            else:
+                lock_info = "unknown owner (corrupted lock.json)"
+
             if read_only:
                 print(
                     f"Note: remote state is currently locked by {lock_info}; "
@@ -150,9 +167,19 @@ def client(
     finally:
         if placed_lock:
             logger.debug("Releasing remote lock.json in bucket '%s'", cfg.s3_bucket)
-            boto.delete_objects(
-                Delete={"Objects": [{"Key": "lock.json"}]}, Bucket=cfg.s3_bucket
-            )
+            try:
+                boto.delete_objects(
+                    Delete={"Objects": [{"Key": "lock.json"}]}, Bucket=cfg.s3_bucket
+                )
+            except Exception as exc:  # noqa: BLE001
+                logger.error("Failed to release remote lock.json: %s", exc)
+                print(
+                    f"Warning: failed to release remote lock.json ({exc}). "
+                    "Pass --force on the next write command if the lock remains.",
+                    file=sys.stderr,
+                )
+        if hasattr(boto, "close"):
+            boto.close()
 
 
 def load_state(s3_client: Client) -> state.Overview | None:
@@ -180,12 +207,26 @@ def public_image_with_size(
 ) -> state.Image:
     """Convert, compress, and upload all JPEG variants for a single image."""
     file_uuid = uuid.uuid4()
+    uploaded_keys: list[str] = []
 
     with tempfile.TemporaryDirectory(prefix="pxl-") as tmpdir:
         local_scaled_files = compress.compress_image(local_filename, Path(tmpdir))
-        for size, scaled_filename in local_scaled_files.items():
-            object_name = f"{file_uuid}{size.path_suffix}.jpg"
-            public_image(s3_client, scaled_filename, object_name)
+        try:
+            for size, scaled_filename in local_scaled_files.items():
+                object_name = f"{file_uuid}{size.path_suffix}.jpg"
+                public_image(s3_client, scaled_filename, object_name)
+                uploaded_keys.append(object_name)
+        except Exception:
+            if uploaded_keys:
+                try:
+                    delete_images(s3_client, uploaded_keys)
+                except Exception as cleanup_exc:  # noqa: BLE001
+                    logger.warning(
+                        "Failed to clean up partial S3 objects %s: %s",
+                        uploaded_keys,
+                        cleanup_exc,
+                    )
+            raise
 
         available_sizes = list(local_scaled_files.keys())
 
@@ -221,6 +262,7 @@ def upload_batch(
     workers: int = 4,
     checkpoint_interval: int = 20,
     on_progress: Callable[[Path, str], None] | None = None,
+    worker_client_factory: Callable[[], Client] | None = None,
 ) -> UploadBatchResult:
     """
     Concurrently convert and upload `files` into `album`, skipping duplicates
@@ -252,25 +294,30 @@ def upload_batch(
         to_upload.append((idx, path, file_hash))
 
     if not to_upload:
-        updated_overview = overview.add_or_replace_album(album)
-        save_state(s3_client, updated_overview)
-        result.overview = updated_overview
         return result
 
     completed: dict[int, state.Image] = {}
+    processed: set[int] = set()
     since_checkpoint = 0
     thread_local = threading.local()
+    clients_lock = threading.Lock()
+    created_clients: list[Client] = []
 
     def _get_worker_client() -> Client:
         if workers <= 1:
             return s3_client
         worker_client: Client | None = getattr(thread_local, "client", None)
         if worker_client is None:
-            worker_client = Client(
-                boto=make_boto_client(s3_client.cfg),
-                cfg=s3_client.cfg,
-            )
+            if worker_client_factory is not None:
+                worker_client = worker_client_factory()
+            else:
+                worker_client = Client(
+                    boto=make_boto_client(s3_client.cfg),
+                    cfg=s3_client.cfg,
+                )
             thread_local.client = worker_client
+            with clients_lock:
+                created_clients.append(worker_client)
         return worker_client
 
     def _upload_one(path: Path, file_hash: str) -> state.Image:
@@ -285,52 +332,72 @@ def upload_batch(
         return updated_overview, updated_album
 
     max_workers = max(1, workers)
-    with ThreadPoolExecutor(max_workers=max_workers) as executor:
-        future_map: dict[Future[state.Image], tuple[int, Path]] = {
-            executor.submit(_upload_one, path, file_hash): (idx, path)
-            for idx, path, file_hash in to_upload
-        }
-        try:
-            for future in as_completed(future_map):
-                idx, path = future_map[future]
-                try:
-                    image = future.result()
-                except Exception as exc:  # noqa: BLE001
-                    logger.error("Failed to process/upload %s: %s", path, exc)
-                    result.failed.append((path, str(exc)))
-                    if on_progress is not None:
-                        on_progress(path, "failed")
-                    continue
+    interrupted = False
+    try:
+        with ThreadPoolExecutor(max_workers=max_workers) as executor:
+            future_map: dict[Future[state.Image], tuple[int, Path]] = {
+                executor.submit(_upload_one, path, file_hash): (idx, path)
+                for idx, path, file_hash in to_upload
+            }
+            try:
+                for future in as_completed(future_map):
+                    idx, path = future_map[future]
+                    processed.add(idx)
+                    try:
+                        image = future.result()
+                    except Exception as exc:  # noqa: BLE001
+                        logger.error("Failed to process/upload %s: %s", path, exc)
+                        result.failed.append((path, str(exc)))
+                        if on_progress is not None:
+                            on_progress(path, "failed")
+                        continue
 
-                logger.debug(
-                    "Uploaded %s -> %s (%d variants)",
-                    path.name,
-                    image.remote_uuid,
-                    len(image.available_sizes),
-                )
-                completed[idx] = image
-                result.uploaded.append(path)
-                since_checkpoint += 1
-                if on_progress is not None:
-                    on_progress(path, "uploaded")
-
-                if since_checkpoint >= checkpoint_interval:
-                    logger.info(
-                        "Checkpointing state.json after %d uploaded images",
-                        len(completed),
+                    logger.debug(
+                        "Uploaded %s -> %s (%d variants)",
+                        path.name,
+                        image.remote_uuid,
+                        len(image.available_sizes),
                     )
-                    _commit_progress()
-                    since_checkpoint = 0
-        except KeyboardInterrupt:
-            for fut in future_map:
-                fut.cancel()
+                    completed[idx] = image
+                    result.uploaded.append(path)
+                    since_checkpoint += 1
+                    if on_progress is not None:
+                        on_progress(path, "uploaded")
+
+                    if since_checkpoint >= checkpoint_interval:
+                        logger.info(
+                            "Checkpointing state.json after %d uploaded images",
+                            len(completed),
+                        )
+                        _commit_progress()
+                        since_checkpoint = 0
+            except KeyboardInterrupt:
+                interrupted = True
+                for fut in future_map:
+                    fut.cancel()
+
+        if interrupted:
+            for fut, (idx, path) in future_map.items():
+                if idx not in processed and not fut.cancelled():
+                    processed.add(idx)
+                    try:
+                        completed[idx] = fut.result()
+                        result.uploaded.append(path)
+                    except Exception as exc:  # noqa: BLE001
+                        logger.error("Failed to process/upload %s: %s", path, exc)
+                        result.failed.append((path, str(exc)))
             if completed:
                 _commit_progress()
-            raise
+            raise KeyboardInterrupt
+    finally:
+        for worker_client in created_clients:
+            if hasattr(worker_client.boto, "close"):
+                worker_client.boto.close()
 
-    updated_overview, updated_album = _commit_progress()
-    result.overview = updated_overview
-    result.album = updated_album
+    if completed:
+        updated_overview, updated_album = _commit_progress()
+        result.overview = updated_overview
+        result.album = updated_album
     return result
 
 
@@ -350,20 +417,6 @@ def private_json(s3_client: Client, contents: str, object_name: str) -> None:
     )
 
 
-def get_normalized_extension(filename: Path) -> str:
-    """All uploaded images are converted to JPEG."""
-    _ = filename
-    return ".jpg"
-
-
-def delete_image(s3_client: Client, filename: str) -> None:
-    """Delete a single image object from S3."""
-    s3_client.boto.delete_objects(
-        Delete={"Objects": [{"Key": f"{filename}.jpg"}]},
-        Bucket=s3_client.cfg.s3_bucket,
-    )
-
-
 def delete_images(
     s3_client: Client,
     keys: list[str],
@@ -375,10 +428,21 @@ def delete_images(
     deleted = 0
     for start in range(0, len(unique_keys), _S3_DELETE_BATCH_LIMIT):
         batch = unique_keys[start : start + _S3_DELETE_BATCH_LIMIT]
-        s3_client.boto.delete_objects(
+        resp = s3_client.boto.delete_objects(
             Delete={"Objects": [{"Key": key} for key in batch]},
             Bucket=s3_client.cfg.s3_bucket,
         )
+        if isinstance(resp, dict):
+            errors = resp.get("Errors")
+            if errors:
+                details = ", ".join(
+                    f"{err.get('Key', '?')}: {err.get('Message') or err.get('Code', 'unknown error')}"
+                    for err in errors[:5]
+                )
+                extra = f" (+{len(errors) - 5} more)" if len(errors) > 5 else ""
+                raise RuntimeError(
+                    f"S3 failed to delete {len(errors)} object(s): {details}{extra}"
+                )
         deleted += len(batch)
         if on_batch is not None:
             on_batch(len(batch))

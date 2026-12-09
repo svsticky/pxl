@@ -58,7 +58,7 @@ def load_optional() -> Config | None:
     if not is_initialized():
         return None
     try:
-        with PXL_CONFIG.open() as f:
+        with PXL_CONFIG.open(encoding="utf-8") as f:
             config_json = json.load(f)
         return Config.from_json(config_json)
     except (OSError, json.JSONDecodeError, KeyError, TypeError):
@@ -84,7 +84,7 @@ def load() -> Config:
 def save(cfg: Config) -> None:
     PXL_DIR.mkdir(parents=True, exist_ok=True)
     fd = os.open(PXL_CONFIG, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
-    with os.fdopen(fd, "w") as f:
+    with os.fdopen(fd, "w", encoding="utf-8") as f:
         json.dump(cfg.to_json(), f, indent=2)
         f.write("\n")
     os.chmod(PXL_CONFIG, 0o600)
@@ -100,3 +100,10 @@ def clean() -> bool:
 
 def is_initialized() -> bool:
     return PXL_CONFIG.is_file()
+
+
+def get_data_dir() -> Path:
+    """Return the XDG data directory for pxl."""
+    xdg_data_home = os.environ.get("XDG_DATA_HOME")
+    base = Path(xdg_data_home) if xdg_data_home else Path.home() / ".local" / "share"
+    return base / "pxl"

@@ -59,7 +59,7 @@ default), you'll get the same config file as we showed you before.
 ```
 $ uv run pxl init
 We need some information. Please answer the prompts.
-Defaults are between [brackets].
+Defaults are shown in [brackets].
 
 S3 endpoint [digitaloceanspaces.com]:
 S3 region [ams3]:
@@ -70,6 +70,9 @@ Deploy host: svsticky.nl
 Deploy user: pxl
 Deploy path: pxl-demo.svsticky.nl
 Public image base URL (optional) []: https://pxl-demo.ams3.cdn.digitaloceanspaces.com
+Site title [Photos]: Sticky Photos
+Configuration saved to ~/.config/pxl/config.json
+Test S3 connection now? [Y/n]:
 ```
 
  [docs-install]: /installation

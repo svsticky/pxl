@@ -2,7 +2,6 @@ from __future__ import annotations
 
 import datetime
 import hashlib
-import tempfile
 from collections import Counter
 from pathlib import Path
 from typing import Any
@@ -28,9 +27,6 @@ SUPPORTED_EXTENSIONS: frozenset[str] = frozenset(
     }
 )
 
-_EXIF_DATE_ORIGINAL = 36867
-_EXIF_DATE_DIGITIZED = 36868
-_EXIF_DATE_TIME = 306
 _MIN_VALID_YEAR = 1990
 
 _FORMAT_LABELS: dict[str, str] = {
@@ -97,10 +93,10 @@ def extract_image_date(path: Path) -> datetime.datetime | None:
 
             exif_ifd = exif.get_ifd(ExifTags.IFD.Exif)
             for raw in (
-                exif_ifd.get(_EXIF_DATE_ORIGINAL),
-                exif_ifd.get(_EXIF_DATE_DIGITIZED),
-                exif.get(_EXIF_DATE_ORIGINAL),
-                exif.get(_EXIF_DATE_TIME),
+                exif_ifd.get(ExifTags.Base.DateTimeOriginal),
+                exif_ifd.get(ExifTags.Base.DateTimeDigitized),
+                exif.get(ExifTags.Base.DateTimeOriginal),
+                exif.get(ExifTags.Base.DateTime),
             ):
                 parsed = _parse_exif_datetime(raw)
                 if parsed is not None:
@@ -127,10 +123,7 @@ def extract_capture_date(paths: list[Path]) -> datetime.datetime | None:
 
 def _to_rgb(image: Image.Image) -> Image.Image:
     """Convert any Pillow image mode to RGB, compositing alpha onto white."""
-    has_alpha = image.mode in ("RGBA", "LA") or (
-        image.mode == "P" and "transparency" in image.info
-    )
-    if has_alpha:
+    if image.has_transparency_data:
         rgba = image.convert("RGBA")
         background = Image.new("RGB", rgba.size, (255, 255, 255))
         background.paste(rgba, mask=rgba.getchannel("A"))
@@ -158,9 +151,7 @@ def _save_jpeg(
     image.save(output_path, **save_kwargs)
 
 
-def compress_image(
-    local_filename: Path, dest_dir: Path | None = None
-) -> dict[state.Size, Path]:
+def compress_image(local_filename: Path, dest_dir: Path) -> dict[state.Size, Path]:
     """
     Convert an image (JPEG, PNG, HEIC/HEIF, WebP, TIFF, BMP) to EXIF-stripped,
     correctly oriented JPEG variants in `dest_dir`.
@@ -168,8 +159,7 @@ def compress_image(
     """
     sizes_to_generate = [state.Size.thumbnail_w_400, state.Size.display_w_1600]
     image_paths: dict[state.Size, Path] = {}
-    out_dir = dest_dir if dest_dir is not None else Path(tempfile.gettempdir())
-    out_dir.mkdir(parents=True, exist_ok=True)
+    dest_dir.mkdir(parents=True, exist_ok=True)
 
     with Image.open(local_filename) as raw_image:
         icc_profile = raw_image.info.get("icc_profile")
@@ -179,7 +169,7 @@ def compress_image(
         oriented = ImageOps.exif_transpose(raw_image)
         rgb_image = _to_rgb(oriented)
 
-        original_path = out_dir / f"{local_filename.stem}_o.jpg"
+        original_path = dest_dir / f"{local_filename.stem}_o.jpg"
         _save_jpeg(rgb_image, original_path, quality=92, icc_profile=icc_profile)
         image_paths[state.Size.original] = original_path
 
@@ -190,11 +180,10 @@ def compress_image(
                 # Avoid upscaling or uploading duplicate copies of original
                 continue
 
-            scaled = rgb_image.copy()
-            target_h = max(1, int(real_h * (w / real_w)))
-            scaled.thumbnail((w, target_h), Image.Resampling.LANCZOS)
+            target_h = max(1, round(real_h * (w / real_w)))
+            scaled = rgb_image.resize((w, target_h), Image.Resampling.LANCZOS)
             scaled_path = (
-                out_dir / f"{local_filename.stem}{size_to_generate.path_suffix}.jpg"
+                dest_dir / f"{local_filename.stem}{size_to_generate.path_suffix}.jpg"
             )
             _save_jpeg(scaled, scaled_path, quality=85, icc_profile=icc_profile)
             image_paths[size_to_generate] = scaled_path

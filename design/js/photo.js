@@ -75,6 +75,15 @@
   );
 
   document.addEventListener(
+    "touchcancel",
+    () => {
+      touchStartX = null;
+      touchStartY = null;
+    },
+    { passive: true },
+  );
+
+  document.addEventListener(
     "touchend",
     (ev) => {
       if (

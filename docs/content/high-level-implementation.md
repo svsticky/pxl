@@ -1,27 +1,30 @@
 # High-level Implementation
 
-Please read [Philsophy and goals](./philosophy.md) for background first.
+Please read [Philosophy and goals](./philosophy.md) for background first.
 
 We'd also like to link to an Architecture document about why things are this
 way, but it needs to be written first.
 
 ## Upload
 
- 1. Download the current state file from S3.
- 1. Load a directory of JPEG files.
- 1. Create thumbnails of all required sizes.
- 1. Compress these thumbnails (not the original).
- 1. Strip metadata.
- 1. Generate a UUID, put it in the (local copy of the) state file.
- 1. Upload thumbnails to S3, record in state file.
- 1. Upload the new state file to S3.
+ 1. Scan a local directory (top-level only) for supported image formats
+    (JPEG, PNG, HEIC/HEIF, WebP, TIFF, BMP) and detect a default capture date
+    from the median EXIF timestamp.
+ 2. Acquire the remote `lock.json` and download the current `state.json` from S3.
+ 3. Hash each source file (SHA-256) and skip images already present in the album.
+ 4. In parallel worker threads, orient each image from EXIF, strip EXIF metadata,
+    composite alpha onto white, preserve ICC profiles, and encode progressive
+    JPEG variants (original, 1600px display, 400px thumbnail — without upscaling).
+ 5. Upload variants to S3 under a random UUID and periodically checkpoint
+    `state.json` so interrupted uploads can be resumed cleanly.
+ 6. Save the updated `state.json` to S3 and release `lock.json`.
 
 ## Generate and deploy
 
- 1. Download the state file from S3.
- 1. Generate an index page with every album.
- 1. Generate an album page with every image from that album.
- 1. Generate an image page for every image in the album.
- 1. Put these in a directory.
- 1. Upload this directory to a webserver.
- 1. Call a deploy hook.
+ 1. Download `state.json` from S3 (read-only, without locking).
+ 2. Render the index page (grouped by academic year), each album page, and each
+    photo viewer page with HTML autoescaping enabled.
+ 3. Incrementally write changed files and static assets to
+    `~/.local/share/pxl/build`, assigning deterministic content-based mtimes and
+    pruning stale files.
+ 4. Deploy the build directory to the webserver via `rsync --times --omit-dir-times --delete`.

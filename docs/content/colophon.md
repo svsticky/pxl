@@ -8,14 +8,14 @@ tooling and libraries the project uses.
 
  - [boto3](https://github.com/boto/boto3) -- AWS SDK.
  - [click](https://click.palletsprojects.com/) -- CLI creation kit.
- - [jinja2](https://jinja.palletsprojects.com/) -- Templating language.
+ - [jinja2](https://jinja.pocoo.org/) -- Templating language.
  - [Pillow](https://pillow.readthedocs.io/en/stable/) -- Image handling.
+ - [pillow-heif](https://pillow-heif.readthedocs.io/) -- HEIC/HEIF image support for Pillow.
  - [python-dateutil](https://dateutil.readthedocs.io/) -- Date parsing utilities.
+ - [rich](https://rich.readthedocs.io/) -- Terminal tables, progress bars, and formatted output.
 
 ## Development tools
 
- - [click-man](https://github.com/click-contrib/click-man) -- Generate manpages
-   from Click CLI apps.
  - [mypy](https://mypy-lang.org/) -- The fantastic typechecker for Python.
  - [ruff](https://docs.astral.sh/ruff/) -- Fast Python linter and code formatter.
  - [uv](https://docs.astral.sh/uv/) -- Fast Python package and project manager.

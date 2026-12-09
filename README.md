@@ -52,7 +52,6 @@ Please refer to the [**User documentation**][pxl-docs] for full details.
 
 ```bash
 uv sync                          # Install runtime and dev dependencies
-uv run pytest                    # Run test suite
 uv run ruff check .              # Lint
 uv run ruff format --check .     # Check formatting
 uv run mypy --strict pxl         # Type check

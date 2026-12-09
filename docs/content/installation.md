@@ -36,17 +36,20 @@ Usage: pxl [OPTIONS] COMMAND [ARGS]...
   Photo management script for S3 albums.
 
 Options:
-  --help  Show this message and exit.
+  -v, --verbose  Enable verbose debug logging to stderr
+  --help         Show this message and exit.
 
 Commands:
-  build    Build a static site based on current state.
-  clean    Clean pxl files from system
-  delete   Delete an album and its pictures.
-  deploy   Deploy the static output.
-  edit     Edit the name and date of an album
-  init     Initialize pxl configuration
-  preview  Run a local webserver on build output
-  upload   Upload a directory to the photo hosting.
+  build    Incrementally build the static site from remote state.
+  clean    Clean pxl configuration (and optionally build cache) from system.
+  delete   Delete an album and all of its pictures from S3.
+  deploy   Deploy the static output via rsync.
+  edit     Edit the name and date of an album.
+  init     Initialize pxl configuration.
+  list     List all albums stored in S3.
+  preview  Run a local webserver on build output.
+  publish  Build the static site and deploy it in one step.
+  upload   Convert and upload a directory of photos to S3.
 ```
 
 You can also pre-sync the environment explicitly with `uv sync --no-dev` (or
@@ -62,8 +65,8 @@ $ uv tool install .
 $ pxl --help
 ```
 
-When installed as a tool, `pxl` writes its build output to
-`~/.local/share/pxl/build` instead of `ignore/build`.
+`pxl` writes its static site build output to `~/.local/share/pxl/build` (or
+`$XDG_DATA_HOME/pxl/build` if `XDG_DATA_HOME` is set).
 
 If you saw the help output above: Congrats! You're golden!
 
