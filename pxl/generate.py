@@ -1,9 +1,125 @@
-import jinja2
-import shutil
+from __future__ import annotations
 
+import hashlib
+import logging
+import os
+from dataclasses import dataclass
 from pathlib import Path
 
-import pxl.state as state
+import jinja2
+
+from pxl import state
+
+logger = logging.getLogger("pxl")
+
+# Deterministic past mtime window: 2020-01-01T00:00:00Z .. 2025-01-01T00:00:00Z.
+# Identical content always receives the exact same (size, mtime) across machines
+# and rebuilds, allowing `rsync --times` to skip unchanged files in O(1) stat().
+_MTIME_BASE = 1577836800
+_MTIME_SPAN = 157680000
+
+
+@dataclass
+class BuildStats:
+    written: int = 0
+    unchanged: int = 0
+    removed: int = 0
+
+
+def deterministic_mtime(content: bytes) -> int:
+    """Derive a deterministic past Unix timestamp from file content bytes."""
+    digest = hashlib.blake2b(content, digest_size=8).digest()
+    return _MTIME_BASE + (int.from_bytes(digest, "big") % _MTIME_SPAN)
+
+
+def _write_if_changed(path: Path, content: bytes) -> bool:
+    """
+    Write `content` to `path` only if missing or changed, always setting
+    its deterministic mtime. Returns True if written, False if unchanged.
+    """
+    expected_mtime = deterministic_mtime(content)
+
+    if path.is_file():
+        try:
+            if path.read_bytes() == content:
+                if int(path.stat().st_mtime) != expected_mtime:
+                    os.utime(path, (expected_mtime, expected_mtime))
+                return False
+        except OSError:
+            pass
+
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_bytes(content)
+    os.utime(path, (expected_mtime, expected_mtime))
+    return True
+
+
+def _sync_static_assets(
+    template_dir: Path,
+    output_dir: Path,
+    expected_files: set[Path],
+    stats: BuildStats,
+) -> None:
+    """Incrementally sync static template assets (css, js, 404.html)."""
+    static_sources: list[tuple[Path, Path]] = []
+    for subdir_name in ("css", "js"):
+        src_subdir = template_dir / subdir_name
+        if src_subdir.is_dir():
+            for src_file in sorted(src_subdir.rglob("*")):
+                if src_file.is_file():
+                    rel = src_file.relative_to(template_dir)
+                    static_sources.append((src_file, output_dir / rel))
+
+    not_found = template_dir / "404.html"
+    if not_found.is_file():
+        static_sources.append((not_found, output_dir / "404.html"))
+
+    for src_file, dest_file in static_sources:
+        expected_files.add(dest_file.resolve())
+        if _write_if_changed(dest_file, src_file.read_bytes()):
+            stats.written += 1
+        else:
+            stats.unchanged += 1
+
+
+def _prune_stale(
+    output_dir: Path, expected_files: set[Path], stats: BuildStats
+) -> None:
+    """Remove files and empty directories in `output_dir` no longer in the build."""
+    root_resolved = output_dir.resolve()
+    for dirpath_str, _dirnames, filenames in os.walk(output_dir, topdown=False):
+        dirpath = Path(dirpath_str)
+        for filename in filenames:
+            file_path = dirpath / filename
+            if file_path.resolve() not in expected_files:
+                file_path.unlink()
+                stats.removed += 1
+
+        if dirpath.resolve() != root_resolved:
+            try:
+                dirpath.rmdir()
+            except OSError:
+                # Directory still contains expected files.
+                pass
+
+
+def _validate_album_slug(name_nav: str, output_dir: Path, seen_slugs: set[str]) -> Path:
+    """Validate that an album slug is safe, unique, and stays inside `output_dir`."""
+    if not name_nav or "/" in name_nav or "\\" in name_nav or name_nav in (".", ".."):
+        raise ValueError(f"Unsafe album slug: {name_nav!r}")
+    if name_nav in state.RESERVED_SLUGS:
+        raise ValueError(
+            f"Album slug {name_nav!r} collides with a reserved static directory"
+        )
+    if name_nav in seen_slugs:
+        raise ValueError(f"Duplicate album slug: {name_nav!r}")
+
+    album_dir = output_dir / name_nav
+    if album_dir.resolve().parent != output_dir.resolve():
+        raise ValueError(f"Album slug {name_nav!r} resolves outside output directory")
+
+    seen_slugs.add(name_nav)
+    return album_dir
 
 
 def build(
@@ -12,75 +128,82 @@ def build(
     template_dir: Path,
     bucket_puburl: str,
     public_image_url: str,
-) -> None:
-    """Build a static site based on the state."""
+) -> BuildStats:
+    """Incrementally build a static site with deterministic content-based mtimes."""
+    env = jinja2.Environment(autoescape=True)
+    index_template = load_template(template_dir / "index.html.j2", env=env)
+    album_template = load_template(template_dir / "album.html.j2", env=env)
+    photo_template = load_template(template_dir / "photo.html.j2", env=env)
 
-    index_template = load_template(template_dir / "index.html.j2")
-    album_template = load_template(template_dir / "album.html.j2")
-    photo_template = load_template(template_dir / "photo.html.j2")
+    output_dir.mkdir(parents=True, exist_ok=True)
+    stats = BuildStats()
+    expected_files: set[Path] = set()
 
-    clear_directory(output_dir)
-    output_dir.mkdir(exist_ok=True)
+    def _emit(dest: Path, html: str) -> None:
+        expected_files.add(dest.resolve())
+        if _write_if_changed(dest, html.encode("utf-8")):
+            stats.written += 1
+        else:
+            stats.unchanged += 1
 
-    shutil.copytree(template_dir / "css", output_dir / "css")
-    shutil.copytree(template_dir / "js", output_dir / "js")
-    shutil.copy(template_dir / "404.html", output_dir / "404.html")
+    _sync_static_assets(template_dir, output_dir, expected_files, stats)
 
-    img_baseurl = public_image_url or bucket_puburl
+    img_baseurl = (public_image_url or bucket_puburl).rstrip("/")
 
-    with (output_dir / "index.html").open("w+") as f:
-        index_template.stream(overview=overview, img_baseurl=img_baseurl).dump(f)
+    _emit(
+        output_dir / "index.html",
+        index_template.render(
+            overview=overview,
+            img_baseurl=img_baseurl,
+        ),
+    )
 
+    seen_slugs: set[str] = set()
     for album in overview.albums:
-        album_dir = output_dir / album.name_nav
-        album_dir.mkdir()
+        album_dir = _validate_album_slug(album.name_nav, output_dir, seen_slugs)
+        _emit(
+            album_dir / "index.html",
+            album_template.render(
+                album=album,
+                img_baseurl=img_baseurl,
+            ),
+        )
 
-        with (album_dir / "index.html").open("w+") as f:
-            album_template.stream(album=album, img_baseurl=img_baseurl).dump(f)
-
+        total_images = len(album.images)
         for i, image in enumerate(album.images):
             image_dir = album_dir / str(image.remote_uuid)
-            image_dir.mkdir()
+            title = f"{album.name_display} - {i + 1} / {total_images}"
 
-            title = f"{album.name_display} - {i} / {len(album.images) - 1}"
+            img_prev = album.images[i - 1] if i - 1 >= 0 else None
+            img_next = album.images[i + 1] if i + 1 < total_images else None
 
-            with (image_dir / "index.html").open("w+") as f:
-                img_prev = album.images[i - 1] if i - 1 >= 0 else None
-                img_next = album.images[i + 1] if i + 1 < len(album.images) else None
-
-                photo_template.stream(
+            _emit(
+                image_dir / "index.html",
+                photo_template.render(
                     img=image,
                     img_prev=img_prev,
                     img_next=img_next,
                     img_baseurl=img_baseurl,
                     album_name=album.name_nav,
                     title=title,
-                ).dump(f)
+                ),
+            )
+
+    _prune_stale(output_dir, expected_files, stats)
+    logger.info(
+        "Build finished in %s: %d written, %d unchanged, %d removed",
+        output_dir,
+        stats.written,
+        stats.unchanged,
+        stats.removed,
+    )
+    return stats
 
 
-def load_template(template_file: Path) -> jinja2.Template:
-    """Load a jinja template from a file.
-
-    There isn't a method in the standard API that does this, so
-    we roll it ourselves."""
-
-    with template_file.open() as f:
-        return jinja2.Template(f.read())
-
-
-def clear_directory(dir_path: Path) -> None:
-    """Remove all directory contents, except for the directory itself.
-
-    This is useful so the inode number for the directory doesn't get removed
-    and HTTP servers and the like keep on working."""
-
-    if not dir_path.exists():
-        return
-
-    assert dir_path.is_dir()
-
-    for entry in dir_path.iterdir():
-        if entry.is_dir():
-            shutil.rmtree(entry)
-        else:
-            entry.unlink()
+def load_template(
+    template_file: Path, *, env: jinja2.Environment | None = None
+) -> jinja2.Template:
+    """Load a Jinja template from a file with HTML autoescaping enabled."""
+    jinja_env = env if env is not None else jinja2.Environment(autoescape=True)
+    with template_file.open(encoding="utf-8") as f:
+        return jinja_env.from_string(f.read())

@@ -46,7 +46,7 @@ merge.
 Rebasing before merging ensures:
 
  - Conflicts are resolved in the commits that they first occur in.
- - Any QA checks like tests or type checks are run on the state of the
+ - Any QA checks like linting or type checks are run on the state of the
    repository **after** merging.
  - A linear history in `git log --graph`
 

@@ -24,9 +24,10 @@ a top level object from which `pxl` understands the following config keys:
  - `"deploy_path"`
  - `"public_image_url"`
 
-You can write this file yourself, or you can use the setup wizard below. In
-case `pxl` ever gets new settings, it is probably good to know that this file
-exists.
+You can write this file yourself, or you can use the setup wizard below. When
+saved by `pxl init`, the config file permissions are automatically restricted
+to `0600`. In case `pxl` ever gets new settings, it is probably good to know
+that this file exists.
 
 This is an example config file:
 
@@ -54,9 +55,9 @@ you answer the questions like below (just hitting the enter key uses the
 default), you'll get the same config file as we showed you before.
 
 ```
-$ pipenv run pxl init
+$ uv run pxl init
 We need some information. Please answer the prompts.
-Defaults are between [brackets].
+Defaults are shown in [brackets].
 
 S3 endpoint [digitaloceanspaces.com]:
 S3 region [ams3]:
@@ -67,6 +68,8 @@ Deploy host: svsticky.nl
 Deploy user: pxl
 Deploy path: pxl-demo.svsticky.nl
 Public image base URL (optional) []: https://pxl-demo.ams3.cdn.digitaloceanspaces.com
+Configuration saved to ~/.config/pxl/config.json
+Test S3 connection now? [Y/n]:
 ```
 
  [docs-install]: /installation

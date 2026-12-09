@@ -46,11 +46,21 @@ If you hadn't configured deploy credentials before, please look at the
 
 If you're confident these commands work, you can run:
 
-```
-$ pipenv run pxl deploy
+```bash
+$ uv run pxl deploy          # Fast incremental sync via rsync --times
+$ uv run pxl publish         # Run `pxl build` + `pxl deploy` together
+$ uv run pxl deploy --dry-run
 ```
 
-And your site will be uploaded.
+`pxl build` assigns deterministic content-based modification timestamps to
+every generated file, so `pxl deploy` uses fast `rsync --times` checks instead
+of hashing every remote file on every deploy — even when deploying from a
+different machine.
+
+> **Upgrading from an older `pxl` version:** Run `uv run pxl deploy --checksum`
+> once after upgrading so `rsync` updates the timestamps of existing files on
+> your server without re-transferring identical data. Every subsequent
+> `pxl deploy` will then sync only changed files in seconds.
 
 You don't have to use the deploy command if you don't want to. You can just
 take the build output from `pxl` and use whatever tools you prefer to get it to
