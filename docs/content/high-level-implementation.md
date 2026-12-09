@@ -22,8 +22,8 @@ way, but it needs to be written first.
 ## Generate and deploy
 
  1. Download `state.json` from S3 (read-only, without locking).
- 2. Render the index page, each album page, and each photo viewer page with
-    HTML autoescaping enabled.
+ 2. Render the index page (grouped by academic year), each album page, and each
+    photo viewer page with HTML autoescaping enabled.
  3. Incrementally write changed files and static assets to
     `~/.local/share/pxl/build`, assigning deterministic content-based mtimes and
     pruning stale files.

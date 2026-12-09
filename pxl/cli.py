@@ -165,6 +165,7 @@ def _run_build(cfg: config.Config) -> generate.BuildStats:
             template_dir=design_dir,
             bucket_puburl=bucket_puburl,
             public_image_url=cfg.public_image_url,
+            site_title=cfg.site_title,
         )
 
     elapsed = time.monotonic() - started
@@ -292,6 +293,13 @@ def init_cmd(force: bool, skip_test: bool) -> None:
         .strip()
         .rstrip("/")
     )
+    site_title = (
+        click.prompt(
+            "Site title",
+            default=existing.site_title if existing else "Photos",
+        ).strip()
+        or "Photos"
+    )
 
     cfg = config.Config(
         s3_endpoint=s3_endpoint,
@@ -303,6 +311,7 @@ def init_cmd(force: bool, skip_test: bool) -> None:
         deploy_user=deploy_user,
         deploy_path=deploy_path,
         public_image_url=public_image_url,
+        site_title=site_title,
     )
 
     config.save(cfg)

@@ -23,6 +23,7 @@ a top level object from which `pxl` understands the following config keys:
  - `"deploy_user"`
  - `"deploy_path"`
  - `"public_image_url"`
+ - `"site_title"` (optional, defaults to `"Photos"`)
 
 You can write this file yourself, or you can use the setup wizard below. When
 saved by `pxl init`, the config file permissions are automatically restricted
@@ -41,7 +42,8 @@ This is an example config file:
   "deploy_host": "svsticky.nl",
   "deploy_user": "pxl",
   "deploy_path": "pxl-demo.svsticky.nl",
-  "public_image_url": "https://pxl-demo.ams3.cdn.digitaloceanspaces.com"
+  "public_image_url": "https://pxl-demo.ams3.cdn.digitaloceanspaces.com",
+  "site_title": "Sticky Photos"
 }
 ```
 
@@ -68,6 +70,7 @@ Deploy host: svsticky.nl
 Deploy user: pxl
 Deploy path: pxl-demo.svsticky.nl
 Public image base URL (optional) []: https://pxl-demo.ams3.cdn.digitaloceanspaces.com
+Site title [Photos]: Sticky Photos
 Configuration saved to ~/.config/pxl/config.json
 Test S3 connection now? [Y/n]:
 ```

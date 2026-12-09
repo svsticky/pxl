@@ -135,6 +135,17 @@ class Album:
         month = _MONTHS[self.created.month - 1]
         return f"{month} {self.created.day:02d}, {self.created.year}"
 
+    @property
+    def academic_year_start(self) -> int:
+        """Return the starting calendar year of the Aug 1 – Jul 31 academic year."""
+        return self.created.year if self.created.month >= 8 else self.created.year - 1
+
+    @property
+    def academic_year_label(self) -> str:
+        """Format the academic year label, e.g. '2025–2026'."""
+        start = self.academic_year_start
+        return f"{start}\u2013{start + 1}"
+
     @classmethod
     def from_json(cls, json: Any) -> Album | None:
         if not isinstance(json, dict):
@@ -220,6 +231,16 @@ class Overview:
 
     def sorted_albums(self) -> list[Album]:
         return sorted(self.albums, key=_sort_key_created, reverse=True)
+
+    def albums_by_academic_year(self) -> list[tuple[str, list[Album]]]:
+        """Group albums by academic year (Aug 1 – Jul 31), newest year and album first."""
+        grouped: dict[int, list[Album]] = {}
+        for album in self.sorted_albums():
+            grouped.setdefault(album.academic_year_start, []).append(album)
+        return [
+            (grouped[year][0].academic_year_label, grouped[year])
+            for year in sorted(grouped, reverse=True)
+        ]
 
     def add_or_replace_album(self, new_album: Album) -> Overview:
         albums = [
